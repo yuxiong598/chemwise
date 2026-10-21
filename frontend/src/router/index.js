@@ -25,6 +25,31 @@ const routes = [
         meta: { title: '首页', icon: 'HomeFilled' }
       },
       {
+        path: 'ledger',
+        name: 'Ledger',
+        component: () => import('@/views/ledger/index.vue'),
+        meta: { title: '台账查看', icon: 'DataBoard' }
+      },
+      {
+        path: 'inbound',
+        name: 'Inbound',
+        component: () => import('@/views/inbound/index.vue'),
+        // 需求：仅管理员可入库
+        meta: { title: '化学品入库', icon: 'Download', adminOnly: true }
+      },
+      {
+        path: 'outbound',
+        name: 'Outbound',
+        component: () => import('@/views/outbound/index.vue'),
+        meta: { title: '化学品出库', icon: 'Upload' }
+      },
+      {
+        path: 'records',
+        name: 'Records',
+        component: () => import('@/views/records/index.vue'),
+        meta: { title: '出入库管理', icon: 'Tickets' }
+      },
+      {
         // 系统管理：仅管理员可见，子页面负责基础数据维护
         path: 'system',
         name: 'System',

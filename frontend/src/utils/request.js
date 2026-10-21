@@ -37,6 +37,7 @@ let isRelogin = false
  */
 function getErrorMessage(error) {
   const detail = error.response?.data?.detail
+  if (typeof Blob !== 'undefined' && detail instanceof Blob) return '导出失败，请稍后重试'
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) return '请求参数有误，请检查输入'
   if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试'
@@ -46,8 +47,11 @@ function getErrorMessage(error) {
 
 // 响应拦截器
 service.interceptors.response.use(
-  // 成功：直接返回后端返回的数据，调用方不用再写 res.data
-  (response) => response.data,
+  // 成功：普通接口直接返回后端数据；导出等 blob 请求返回完整响应，便于读取文件名
+  (response) => {
+    if (response.config?.responseType === 'blob') return response
+    return response.data
+  },
   (error) => {
     const status = error.response?.status
     const message = getErrorMessage(error)

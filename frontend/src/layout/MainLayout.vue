@@ -85,12 +85,16 @@ import {
   ArrowDown,
   Box,
   Collection,
+  DataBoard,
+  Download,
   Expand,
   Fold,
   Histogram,
   HomeFilled,
   Setting,
   SwitchButton,
+  Tickets,
+  Upload,
   UserFilled
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -102,7 +106,7 @@ const userStore = useUserStore()
 const collapsed = ref(false)
 
 // 菜单里用到的图标，按路由 meta.icon 的名字取
-const icons = { HomeFilled, Setting, Box, Collection }
+const icons = { HomeFilled, DataBoard, Download, Upload, Tickets, Setting, Box, Collection }
 
 // 侧边栏菜单：取 MainLayout 下的子路由自动生成，支持一级菜单 + 分组（系统管理）
 const menuList = computed(() => {

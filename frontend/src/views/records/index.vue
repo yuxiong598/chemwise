@@ -1,0 +1,242 @@
+<template>
+  <div>
+    <el-card shadow="never" class="search-card">
+      <el-form :inline="true" :model="query" @submit.prevent>
+        <el-form-item label="类型">
+          <el-select v-model="query.type" placeholder="全部" clearable style="width: 120px">
+            <el-option label="入库" value="in" />
+            <el-option label="出库" value="out" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="化学品">
+          <el-select
+            v-model="query.chemical_id"
+            placeholder="全部品种"
+            clearable
+            filterable
+            style="width: 200px"
+          >
+            <el-option
+              v-for="c in chemicals"
+              :key="c.id"
+              :label="chemicalLabel(c)"
+              :value="c.id"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="日期">
+          <el-date-picker
+            v-model="dateRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            style="width: 250px"
+          />
+        </el-form-item>
+
+        <el-form-item label="关键字">
+          <el-input
+            v-model.trim="query.keyword"
+            placeholder="瓶码 / 名称 / CAS"
+            clearable
+            style="width: 180px"
+            @keyup.enter="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item>
+          <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
+          <el-button :icon="Refresh" @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span>出入库记录</span>
+          <el-button type="primary" :icon="Download" :loading="exporting" @click="handleExport">
+            导出 Excel
+          </el-button>
+        </div>
+      </template>
+
+      <el-table
+        v-loading="loading"
+        :data="list"
+        border
+        stripe
+        size="small"
+        empty-text="暂无出入库记录"
+      >
+        <el-table-column label="类型" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.type === 'in' ? 'success' : 'warning'" effect="light">
+              {{ row.type === 'in' ? '入库' : '出库' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="bottle_no" label="瓶码" min-width="150" />
+        <el-table-column prop="chemical_name" label="化学品名称" min-width="120" />
+        <el-table-column prop="cas_no" label="CAS 号" width="120" />
+        <el-table-column prop="operator_name" label="操作人员" width="110" />
+        <el-table-column label="入库量" width="100" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'in' ? formatWeight(row.quantity) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="出库前重量" width="120" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'out' ? formatWeight(row.weight_before) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="出库后重量" width="120" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'out' ? formatWeight(row.weight_after) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="出库量" width="100" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'out' ? formatWeight(row.quantity) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="purpose" label="用途" min-width="140" show-overflow-tooltip />
+        <el-table-column label="操作时间" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pagination">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :page-sizes="[10, 20, 50]"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @change="fetchList"
+        />
+      </div>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Download, Refresh, Search } from '@element-plus/icons-vue'
+import { getChemicals } from '@/api/chemical'
+import { exportStockRecords, getStockRecords } from '@/api/stock'
+import { downloadBlob } from '@/utils/download'
+import { formatDateTime, formatWeight } from '@/utils/format'
+
+const loading = ref(false)
+const exporting = ref(false)
+const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(10)
+const chemicals = ref([])
+const dateRange = ref([])
+
+const query = reactive({
+  type: '',
+  chemical_id: null,
+  keyword: ''
+})
+
+function chemicalLabel(chemical) {
+  const parts = [chemical.chinese_name]
+  if (chemical.cas_no) parts.push(chemical.cas_no)
+  return parts.join(' / ')
+}
+
+function buildParams() {
+  const params = {}
+  if (query.type) params.type = query.type
+  if (query.chemical_id) params.chemical_id = query.chemical_id
+  if (query.keyword) params.keyword = query.keyword
+  if (dateRange.value?.length === 2) {
+    params.start_date = dateRange.value[0]
+    params.end_date = dateRange.value[1]
+  }
+  return params
+}
+
+async function fetchList() {
+  loading.value = true
+  try {
+    const data = await getStockRecords({ ...buildParams(), page: page.value, size: size.value })
+    list.value = data.items || []
+    total.value = data.total || 0
+  } catch {
+    // request.js 已提示
+  } finally {
+    loading.value = false
+  }
+}
+
+async function fetchChemicals() {
+  try {
+    const data = await getChemicals({ page: 1, size: 100 })
+    chemicals.value = data.items || []
+  } catch {
+    // request.js 已提示
+  }
+}
+
+function handleSearch() {
+  page.value = 1
+  fetchList()
+}
+
+function handleReset() {
+  query.type = ''
+  query.chemical_id = null
+  query.keyword = ''
+  dateRange.value = []
+  page.value = 1
+  fetchList()
+}
+
+async function handleExport() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const response = await exportStockRecords(buildParams())
+    const stamp = new Date().toISOString().slice(0, 10)
+    downloadBlob(response, `出入库记录_${stamp}.xlsx`)
+    ElMessage.success('导出已开始')
+  } catch {
+    // request.js 已提示
+  } finally {
+    exporting.value = false
+  }
+}
+
+onMounted(() => {
+  fetchChemicals()
+  fetchList()
+})
+</script>
+
+<style scoped>
+.search-card {
+  margin-bottom: 16px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>

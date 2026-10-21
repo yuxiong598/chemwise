@@ -1,0 +1,297 @@
+<template>
+  <div>
+    <el-card shadow="never" class="search-card">
+      <el-form :inline="true" :model="query" @submit.prevent>
+        <el-form-item label="关键字">
+          <el-input
+            v-model.trim="query.keyword"
+            placeholder="化学品名称 / CAS 号"
+            clearable
+            style="width: 240px"
+            @keyup.enter="handleSearch"
+          />
+        </el-form-item>
+
+        <el-form-item label="分类">
+          <el-select v-model="query.category_id" placeholder="全部分类" clearable style="width: 160px">
+            <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="只看低库存">
+          <el-switch v-model="query.low_stock" />
+        </el-form-item>
+
+        <el-form-item>
+          <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
+          <el-button :icon="Refresh" @click="handleReset">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never">
+      <template #header>
+        <div class="card-header">
+          <span>化学品台账</span>
+          <span class="header-tip">展开行可查看每个瓶的瓶号、皮重、当前毛重和剩余净量</span>
+        </div>
+      </template>
+
+      <el-table
+        v-loading="loading"
+        :data="list"
+        row-key="id"
+        border
+        stripe
+        size="small"
+        empty-text="暂无化学品"
+        @expand-change="handleExpand"
+      >
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div class="bottle-panel">
+              <div v-if="bottleLoading[row.id]" class="bottle-loading">
+                <el-icon class="is-loading"><Loading /></el-icon>
+                正在加载瓶信息…
+              </div>
+
+              <template v-else>
+                <el-table
+                  v-if="(bottleMap[row.id] || []).length"
+                  :data="bottleMap[row.id]"
+                  size="small"
+                  border
+                >
+                  <el-table-column prop="bottle_no" label="瓶号" min-width="150" />
+                  <el-table-column label="皮重" width="100" align="right">
+                    <template #default="{ row: bottle }">{{ formatWeight(bottle.tare_weight) }}</template>
+                  </el-table-column>
+                  <el-table-column label="当前毛重" width="110" align="right">
+                    <template #default="{ row: bottle }">{{ formatWeight(bottle.current_weight) }}</template>
+                  </el-table-column>
+                  <el-table-column label="剩余净量" width="110" align="right">
+                    <template #default="{ row: bottle }">{{ formatWeight(bottle.net_weight) }}</template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="100" align="center">
+                    <template #default="{ row: bottle }">
+                      <el-tag :type="bottleStatusType[bottle.status]" effect="light">
+                        {{ bottleStatusLabel[bottle.status] }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="最近更新" min-width="170">
+                    <template #default="{ row: bottle }">{{ formatDateTime(bottle.updated_at) }}</template>
+                  </el-table-column>
+                </el-table>
+
+                <el-empty v-else description="该品种暂无瓶记录，先做一次入库" :image-size="60" />
+              </template>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="化学品" min-width="180">
+          <template #default="{ row }">
+            <div class="chem-name">{{ row.chinese_name }}</div>
+            <div v-if="row.english_name" class="chem-en">{{ row.english_name }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="cas_no" label="CAS 号" width="120" />
+        <el-table-column prop="category_name" label="分类" width="100" />
+        <el-table-column label="规格 / 纯度" width="130">
+          <template #default="{ row }">
+            {{ row.specification || '-' }} / {{ row.purity || '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="总库存" width="110" align="right">
+          <template #default="{ row }">{{ formatWeight(row.stock) }}</template>
+        </el-table-column>
+        <el-table-column label="最低库存" width="110" align="right">
+          <template #default="{ row }">{{ formatWeight(row.min_stock) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.is_low_stock" type="danger" effect="light">库存不足</el-tag>
+            <el-tag v-else type="success" effect="light">正常</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140">
+          <template #default="{ row }">
+            <el-button v-if="userStore.isAdmin" link type="primary" @click="goInbound(row)">入库</el-button>
+            <el-button link type="primary" @click="goOutbound(row)">出库</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pagination">
+        <el-pagination
+          v-model:current-page="query.page"
+          v-model:page-size="query.size"
+          :page-sizes="[10, 20, 50]"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @change="fetchList"
+        />
+      </div>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Loading, Refresh, Search } from '@element-plus/icons-vue'
+import { getChemicals } from '@/api/chemical'
+import { getCategories } from '@/api/category'
+import { getChemicalBottles } from '@/api/bottle'
+import { useUserStore } from '@/store/user'
+import { formatDateTime, formatWeight } from '@/utils/format'
+
+const router = useRouter()
+const userStore = useUserStore()
+
+const loading = ref(false)
+const list = ref([])
+const total = ref(0)
+const categories = ref([])
+
+const bottleMap = reactive({})
+const bottleLoading = reactive({})
+
+const bottleStatusLabel = {
+  in_stock: '在库',
+  empty: '已用完',
+  scrapped: '已报废'
+}
+const bottleStatusType = {
+  in_stock: 'success',
+  empty: 'info',
+  scrapped: 'danger'
+}
+
+const query = reactive({
+  page: 1,
+  size: 10,
+  keyword: '',
+  category_id: null,
+  low_stock: false
+})
+
+async function fetchList() {
+  loading.value = true
+  try {
+    const params = { page: query.page, size: query.size }
+    if (query.keyword) params.keyword = query.keyword
+    if (query.category_id) params.category_id = query.category_id
+    if (query.low_stock) params.low_stock = true
+
+    const data = await getChemicals(params)
+    list.value = data.items || []
+    total.value = data.total || 0
+  } catch {
+    // request.js 已提示
+  } finally {
+    loading.value = false
+  }
+}
+
+async function fetchCategories() {
+  try {
+    categories.value = await getCategories()
+  } catch {
+    // request.js 已提示
+  }
+}
+
+async function loadBottles(chemicalId) {
+  bottleLoading[chemicalId] = true
+  try {
+    bottleMap[chemicalId] = await getChemicalBottles(chemicalId)
+  } catch {
+    bottleMap[chemicalId] = []
+  } finally {
+    bottleLoading[chemicalId] = false
+  }
+}
+
+function handleExpand(row, expandedRows) {
+  if (expandedRows.includes(row)) {
+    loadBottles(row.id)
+  }
+}
+
+function handleSearch() {
+  query.page = 1
+  fetchList()
+}
+
+function handleReset() {
+  query.keyword = ''
+  query.category_id = null
+  query.low_stock = false
+  query.page = 1
+  fetchList()
+}
+
+function goInbound(row) {
+  router.push({ path: '/inbound', query: { chemical_id: row.id } })
+}
+
+function goOutbound(row) {
+  router.push({ path: '/outbound', query: { chemical_id: row.id } })
+}
+
+onMounted(() => {
+  fetchCategories()
+  fetchList()
+})
+</script>
+
+<style scoped>
+.search-card {
+  margin-bottom: 16px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.header-tip {
+  color: #909399;
+  font-size: 12px;
+}
+
+.chem-name {
+  color: #303133;
+}
+
+.chem-en {
+  margin-top: 2px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.bottle-panel {
+  padding: 8px 24px 12px 48px;
+  background: #fafafa;
+}
+
+.bottle-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #909399;
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>

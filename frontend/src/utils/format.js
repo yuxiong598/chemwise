@@ -16,6 +16,7 @@ export function formatDateTime(value) {
  * 数据库存 4 位小数，界面默认显示 2 位
  */
 export function formatWeight(value) {
+  if (value === null || value === undefined || value === '') return '-'
   const num = Number(value)
   if (Number.isNaN(num)) return '-'
   return `${num.toFixed(2)} g`

@@ -1,0 +1,24 @@
+/**
+ * 出入库相关接口
+ */
+import request from '@/utils/request'
+
+/** 入库（仅管理员） */
+export function stockIn(data) {
+  return request.post('/stock/in', data)
+}
+
+/** 出库（登录用户，学生可出库） */
+export function stockOut(data) {
+  return request.post('/stock/out', data)
+}
+
+/** 出入库记录分页查询 */
+export function getStockRecords(params) {
+  return request.get('/stock/records', { params })
+}
+
+/** 导出记录：返回完整响应（blob + Content-Disposition） */
+export function exportStockRecords(params) {
+  return request.get('/stock/records/export', { params, responseType: 'blob' })
+}
