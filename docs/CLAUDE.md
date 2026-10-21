@@ -40,6 +40,8 @@
 cd backend && ../.venv/Scripts/python.exe -m uvicorn app.main:app --reload
 # 手动建表 + 初始化 admin（admin / admin123）
 cd backend && ../.venv/Scripts/python.exe -m app.utils.init_db
+# 种子数据：5 个分类 + 6 个品种（幂等，可重复执行）
+cd backend && ../.venv/Scripts/python.exe -m app.utils.seed_data
 # 前端
 cd frontend && npm run dev
 # 版本控制

@@ -3,12 +3,17 @@
 """
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.chemical_category import ChemicalCategory
+
+if TYPE_CHECKING:
+    # 仅用于类型标注；运行时由 SQLAlchemy 按类名解析，避免循环导入
+    from app.models.chemical_bottle import ChemicalBottle
 
 
 class Chemical(Base):
@@ -30,13 +35,15 @@ class Chemical(Base):
     purity: Mapped[str | None] = mapped_column(
         String(30), nullable=True, comment="纯度，如 AR、GR、CP、99.5%"
     )
-    unit: Mapped[str] = mapped_column(String(20), comment="单位：瓶 / g / mL 等")
-    # 当前库存只能通过出入库修改，新建时固定为 0
+    unit: Mapped[str] = mapped_column(
+        String(20), default="g", server_default="g", comment="库存单位，当前统一为 g"
+    )
+    # 当前总库存 = 所有在库瓶净量之和，只能通过出入库修改；v3 起保留 4 位小数
     stock: Mapped[Decimal] = mapped_column(
-        Numeric(10, 2), default=Decimal("0"), server_default="0", comment="当前库存"
+        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="当前总库存(g)"
     )
     min_stock: Mapped[Decimal] = mapped_column(
-        Numeric(10, 2), default=Decimal("0"), server_default="0", comment="最低库存，低于此值预警"
+        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="最低库存(g)，低于此值预警"
     )
     is_deleted: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", comment="软删除：0 正常 1 已删除"
@@ -53,6 +60,9 @@ class Chemical(Base):
 
     # 多对一：所属分类（只读关联，用于返回分类名）
     category: Mapped[ChemicalCategory] = relationship()
+
+    # 一对多：该品种下的所有瓶；查询台账时用 selectinload 预加载
+    bottles: Mapped[list["ChemicalBottle"]] = relationship(back_populates="chemical")
 
     @property
     def category_name(self) -> str | None:
