@@ -23,6 +23,27 @@ const routes = [
         component: () => import('@/views/dashboard/index.vue'),
         // icon 对应 @element-plus/icons-vue 里的图标组件名，侧边栏菜单会用到
         meta: { title: '首页', icon: 'HomeFilled' }
+      },
+      {
+        // 系统管理：仅管理员可见，子页面负责基础数据维护
+        path: 'system',
+        name: 'System',
+        redirect: '/system/chemicals',
+        meta: { title: '系统管理', icon: 'Setting', adminOnly: true },
+        children: [
+          {
+            path: 'chemicals',
+            name: 'ChemicalList',
+            component: () => import('@/views/chemical/index.vue'),
+            meta: { title: '化学品信息', icon: 'Box', adminOnly: true }
+          },
+          {
+            path: 'categories',
+            name: 'CategoryList',
+            component: () => import('@/views/category/index.vue'),
+            meta: { title: '分类管理', icon: 'Collection', adminOnly: true }
+          }
+        ]
       }
     ]
   },
@@ -59,6 +80,12 @@ router.beforeEach(async (to) => {
       return { path: '/login', query: { redirect: to.fullPath } }
     }
   }
+
+  // 4. 管理员页面做一层前端拦截；后端接口仍会再校验一次
+  if (to.matched.some((record) => record.meta?.adminOnly) && !userStore.isAdmin) {
+    return { path: '/dashboard' }
+  }
+
   return true
 })
 

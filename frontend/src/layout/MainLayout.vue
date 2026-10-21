@@ -17,10 +17,25 @@
         text-color="#bfcbd9"
         active-text-color="#409eff"
       >
-        <el-menu-item v-for="item in menuList" :key="item.path" :index="item.path">
-          <el-icon><component :is="icons[item.icon]" /></el-icon>
-          <template #title>{{ item.title }}</template>
-        </el-menu-item>
+        <template v-for="item in menuList" :key="item.path">
+          <!-- 有子菜单的分组（如系统管理） -->
+          <el-sub-menu v-if="item.children && item.children.length" :index="item.path">
+            <template #title>
+              <el-icon><component :is="icons[item.icon]" /></el-icon>
+              <span>{{ item.title }}</span>
+            </template>
+            <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
+              <el-icon><component :is="icons[child.icon]" /></el-icon>
+              <template #title>{{ child.title }}</template>
+            </el-menu-item>
+          </el-sub-menu>
+
+          <!-- 普通菜单项 -->
+          <el-menu-item v-else :index="item.path">
+            <el-icon><component :is="icons[item.icon]" /></el-icon>
+            <template #title>{{ item.title }}</template>
+          </el-menu-item>
+        </template>
       </el-menu>
     </el-aside>
 
@@ -33,7 +48,9 @@
             <Fold v-else />
           </el-icon>
           <el-breadcrumb separator="/">
-            <el-breadcrumb-item>{{ route.meta.title }}</el-breadcrumb-item>
+            <el-breadcrumb-item v-for="item in breadcrumbs" :key="item.path">
+              {{ item.title }}
+            </el-breadcrumb-item>
           </el-breadcrumb>
         </div>
 
@@ -66,10 +83,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown,
+  Box,
+  Collection,
   Expand,
   Fold,
   Histogram,
   HomeFilled,
+  Setting,
   SwitchButton,
   UserFilled
 } from '@element-plus/icons-vue'
@@ -82,17 +102,45 @@ const userStore = useUserStore()
 const collapsed = ref(false)
 
 // 菜单里用到的图标，按路由 meta.icon 的名字取
-const icons = { HomeFilled }
+const icons = { HomeFilled, Setting, Box, Collection }
 
-// 侧边栏菜单：取 MainLayout 下的子路由自动生成
+// 侧边栏菜单：取 MainLayout 下的子路由自动生成，支持一级菜单 + 分组（系统管理）
 const menuList = computed(() => {
   const layoutRoute = router.options.routes.find((r) => r.path === '/')
-  return (layoutRoute?.children || []).map((child) => ({
-    path: `/${child.path}`,
-    title: child.meta?.title,
-    icon: child.meta?.icon
-  }))
+  const children = layoutRoute?.children || []
+
+  return children
+    .filter((child) => !child.meta?.adminOnly || userStore.isAdmin)
+    .map((child) => {
+      // 有 children 的路由渲染成 el-sub-menu
+      if (child.children?.length) {
+        return {
+          path: `/${child.path}`,
+          title: child.meta?.title,
+          icon: child.meta?.icon,
+          children: child.children
+            .filter((sub) => !sub.meta?.adminOnly || userStore.isAdmin)
+            .map((sub) => ({
+              path: `/${child.path}/${sub.path}`,
+              title: sub.meta?.title,
+              icon: sub.meta?.icon
+            }))
+        }
+      }
+      return {
+        path: `/${child.path}`,
+        title: child.meta?.title,
+        icon: child.meta?.icon
+      }
+    })
 })
+
+// 面包屑：取当前匹配到的路由里带 title 的部分（首页 / 系统管理 / 化学品信息）
+const breadcrumbs = computed(() =>
+  route.matched
+    .filter((record) => record.meta?.title)
+    .map((record) => ({ path: record.path, title: record.meta.title }))
+)
 
 async function handleCommand(command) {
   if (command !== 'logout') return
