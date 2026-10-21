@@ -1,0 +1,127 @@
+"""
+化学品分类 / 化学品业务逻辑：存在性校验、重名 / 重复校验、删除限制
+"""
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.crud import chemical as chemical_crud
+from app.crud import chemical_category as category_crud
+from app.models.chemical import Chemical
+from app.models.chemical_category import ChemicalCategory
+from app.schemas.chemical import (
+    ChemicalCreate,
+    ChemicalOut,
+    ChemicalPage,
+    ChemicalUpdate,
+)
+from app.schemas.chemical_category import CategoryCreate, CategoryUpdate
+
+
+def _bad_request(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
+# ==================== 化学品分类 ====================
+
+def get_category_or_404(db: Session, category_id: int) -> ChemicalCategory:
+    category = category_crud.get_category(db, category_id)
+    if category is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="分类不存在")
+    return category
+
+
+def create_category(db: Session, body: CategoryCreate) -> ChemicalCategory:
+    if category_crud.get_category_by_name(db, body.name):
+        raise _bad_request("分类名称已存在")
+    return category_crud.create_category(db, name=body.name, sort=body.sort)
+
+
+def update_category(db: Session, category_id: int, body: CategoryUpdate) -> ChemicalCategory:
+    category = get_category_or_404(db, category_id)
+    data = body.model_dump(exclude_unset=True)
+    if "name" in data:
+        same_name = category_crud.get_category_by_name(db, data["name"])
+        if same_name and same_name.id != category_id:
+            raise _bad_request("分类名称已存在")
+    return category_crud.update_category(db, category, data)
+
+
+def delete_category(db: Session, category_id: int) -> None:
+    category = get_category_or_404(db, category_id)
+    # 分类下有化学品（含已删除的历史记录）时不允许删除
+    if chemical_crud.count_by_category(db, category_id) > 0:
+        raise _bad_request("该分类下存在化学品或其历史记录，不能删除")
+    category_crud.delete_category(db, category)
+
+
+# ==================== 化学品 ====================
+
+def get_chemical_or_404(db: Session, chemical_id: int) -> Chemical:
+    chemical = chemical_crud.get_chemical(db, chemical_id)
+    if chemical is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="化学品不存在")
+    return chemical
+
+
+def _check_duplicate(
+    db: Session,
+    cas_no: str | None,
+    specification: str | None,
+    purity: str | None,
+    exclude_id: int | None = None,
+) -> None:
+    """未删除记录中「CAS 号 + 规格 + 纯度」不可重复；没有 CAS 号时不校验"""
+    if not cas_no:
+        return
+    if chemical_crud.exists_duplicate(
+        db, cas_no=cas_no, specification=specification, purity=purity, exclude_id=exclude_id
+    ):
+        raise _bad_request("已存在相同 CAS 号、规格、纯度的化学品")
+
+
+def list_chemicals(
+    db: Session,
+    *,
+    page: int,
+    size: int,
+    keyword: str | None,
+    category_id: int | None,
+    low_stock: bool | None,
+) -> ChemicalPage:
+    keyword = keyword.strip() if keyword else None
+    items, total = chemical_crud.list_chemicals(
+        db, page=page, size=size, keyword=keyword, category_id=category_id, low_stock=low_stock
+    )
+    return ChemicalPage(
+        items=[ChemicalOut.model_validate(c) for c in items],
+        total=total,
+        page=page,
+        size=size,
+    )
+
+
+def create_chemical(db: Session, body: ChemicalCreate) -> Chemical:
+    get_category_or_404(db, body.category_id)
+    _check_duplicate(db, body.cas_no, body.specification, body.purity)
+    return chemical_crud.create_chemical(db, body.model_dump())
+
+
+def update_chemical(db: Session, chemical_id: int, body: ChemicalUpdate) -> Chemical:
+    chemical = get_chemical_or_404(db, chemical_id)
+    data = body.model_dump(exclude_unset=True)
+    if "category_id" in data:
+        get_category_or_404(db, data["category_id"])
+    # 用「修改后」的值做重复校验
+    _check_duplicate(
+        db,
+        data.get("cas_no", chemical.cas_no),
+        data.get("specification", chemical.specification),
+        data.get("purity", chemical.purity),
+        exclude_id=chemical_id,
+    )
+    return chemical_crud.update_chemical(db, chemical, data)
+
+
+def delete_chemical(db: Session, chemical_id: int) -> None:
+    chemical = get_chemical_or_404(db, chemical_id)
+    chemical_crud.soft_delete_chemical(db, chemical)

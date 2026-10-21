@@ -1,0 +1,6 @@
+"""
+在这里导入所有模型，保证 Base.metadata.create_all 能发现它们
+"""
+from app.models.user import User, UserRole, UserStatus  # noqa: F401
+from app.models.chemical_category import ChemicalCategory  # noqa: F401
+from app.models.chemical import Chemical  # noqa: F401

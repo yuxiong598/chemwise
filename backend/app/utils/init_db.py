@@ -1,0 +1,43 @@
+"""
+初始化数据库：建表 + 创建初始管理员
+- 启动时由 main.py 自动调用
+- 也可手动执行（在 backend 目录下）：python -m app.utils.init_db
+"""
+from app.core.config import settings
+from app.core.database import Base, SessionLocal, engine
+from app.core.security import hash_password
+from app.crud import user as user_crud
+from app.models import User, UserRole  # noqa: F401  导入模型，确保 create_all 能发现表
+
+
+def create_tables() -> None:
+    """根据 ORM 模型建表（只建不存在的表，不会修改已有表结构）"""
+    Base.metadata.create_all(bind=engine)
+
+
+def create_init_admin() -> None:
+    """若管理员用户名不存在则创建，已存在则跳过（不会覆盖密码）"""
+    db = SessionLocal()
+    try:
+        if user_crud.get_user_by_username(db, settings.INIT_ADMIN_USERNAME):
+            print(f"[init_db] 管理员 {settings.INIT_ADMIN_USERNAME} 已存在，跳过创建")
+            return
+        user_crud.create_user(
+            db,
+            username=settings.INIT_ADMIN_USERNAME,
+            password_hash=hash_password(settings.INIT_ADMIN_PASSWORD),
+            real_name=settings.INIT_ADMIN_REAL_NAME,
+            role=UserRole.ADMIN,
+        )
+        print(f"[init_db] 已创建管理员 {settings.INIT_ADMIN_USERNAME}")
+    finally:
+        db.close()
+
+
+def init_db() -> None:
+    create_tables()
+    create_init_admin()
+
+
+if __name__ == "__main__":
+    init_db()

@@ -1,0 +1,20 @@
+# Web 框架与服务器
+fastapi==0.141.1
+uvicorn[standard]==0.54.0
+
+# 数据库：同步 SQLAlchemy 2.x + PyMySQL 驱动
+SQLAlchemy==2.0.54
+PyMySQL==1.2.3
+# MySQL 8+ 默认使用 caching_sha2_password 认证，PyMySQL 需要此库
+cryptography==50.0.1
+
+# 数据校验与 .env 配置读取
+pydantic==2.13.5
+pydantic-settings==2.15.0
+
+# 密码哈希：passlib 1.7.4 已停更，与 bcrypt>=4.1 不兼容，必须锁定 bcrypt==4.0.1
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+
+# JWT
+PyJWT==2.15.1

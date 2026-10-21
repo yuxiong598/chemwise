@@ -1,0 +1,20 @@
+/**
+ * 认证与当前用户相关接口
+ */
+import request from '@/utils/request'
+
+/**
+ * 登录
+ * @param {{ username: string, password: string }} data
+ * @returns {Promise<{ access_token: string, token_type: string, user: object }>}
+ */
+export function login(data) {
+  return request.post('/auth/login', data)
+}
+
+/**
+ * 获取当前登录用户信息（需要 token）
+ */
+export function getMe() {
+  return request.get('/users/me')
+}

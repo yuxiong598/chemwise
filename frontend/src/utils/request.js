@@ -1,0 +1,76 @@
+/**
+ * Axios 封装
+ * - baseURL 为 /api/v1，开发环境由 Vite 代理转发到后端
+ * - 请求拦截：自动携带 Bearer token
+ * - 响应拦截：直接返回后端数据；出错时统一弹出提示，401 自动退出到登录页
+ */
+import axios from 'axios'
+import { ElMessage } from 'element-plus'
+import { getToken } from '@/utils/auth'
+import { useUserStore } from '@/store/user'
+import router from '@/router'
+
+const service = axios.create({
+  baseURL: '/api/v1',
+  timeout: 15000
+})
+
+// 请求拦截器：有 token 就加到请求头
+service.interceptors.request.use(
+  (config) => {
+    const token = getToken()
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
+    return config
+  },
+  (error) => Promise.reject(error)
+)
+
+// 防止多个请求同时 401 时重复弹窗、重复跳转
+let isRelogin = false
+
+/**
+ * 从 FastAPI 的错误响应里取出提示文字
+ * - HTTPException：{ detail: "用户名或密码错误" }
+ * - 参数校验失败 422：{ detail: [ { msg: "...", ... } ] }
+ */
+function getErrorMessage(error) {
+  const detail = error.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return '请求参数有误，请检查输入'
+  if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试'
+  if (!error.response) return '网络错误，无法连接服务器'
+  return `请求失败（${error.response.status}）`
+}
+
+// 响应拦截器
+service.interceptors.response.use(
+  // 成功：直接返回后端返回的数据，调用方不用再写 res.data
+  (response) => response.data,
+  (error) => {
+    const status = error.response?.status
+    const message = getErrorMessage(error)
+
+    // 登录接口本身返回 401 表示用户名或密码错误，只提示，不做跳转
+    const isLoginRequest = error.config?.url?.includes('/auth/login')
+
+    if (status === 401 && !isLoginRequest) {
+      if (!isRelogin) {
+        isRelogin = true
+        ElMessage.error(message || '登录已失效，请重新登录')
+        useUserStore().resetState()
+        router
+          .replace({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+          .finally(() => {
+            isRelogin = false
+          })
+      }
+    } else {
+      ElMessage.error(message)
+    }
+    return Promise.reject(error)
+  }
+)
+
+export default service
