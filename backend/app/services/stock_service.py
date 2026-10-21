@@ -14,7 +14,19 @@ from app.models.chemical_bottle import BottleStatus, ChemicalBottle
 from app.models.stock_record import StockRecordType
 from app.models.user import User
 from app.schemas.bottle import BottleOut
-from app.schemas.stock import StockInRequest, StockInResponse, StockRecordOut
+from app.schemas.stock import (
+    StockInRequest,
+    StockInResponse,
+    StockOutRequest,
+    StockOutResponse,
+    StockRecordOut,
+)
+
+# 出库前重量与瓶记录的容差：1 g 与 1% 取较大值，超过只提示不拦截
+WEIGHT_TOLERANCE_G = Decimal("1")
+WEIGHT_TOLERANCE_RATIO = Decimal("0.01")
+# 净量低于该值视为已用完，瓶状态置为 empty
+EMPTY_NET_THRESHOLD = Decimal("0.5")
 
 
 def _bad_request(detail: str) -> HTTPException:
@@ -177,4 +189,106 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
         ),
         bottle=BottleOut.model_validate(bottle),
         chemical_stock=float(chemical.stock),
+    )
+
+
+def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutResponse:
+    """
+    出库：登录用户均可（学生可出库）
+    - 用量 = 出库前毛重 - 出库后毛重
+    - 先用无锁查询拿到瓶所属品种，再按「品种 -> 瓶」的固定顺序加行锁，避免与入库死锁
+    - 出库前重量与瓶记录偏差超过容差时只返回提示，不拦截
+    """
+    operator_name = operator.real_name or operator.username
+    weight_warning = None
+
+    try:
+        # 1. 先查瓶，拿到 chemical_id（chemical_id 不会变，读一次即可）
+        bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no)
+        if bottle is None:
+            raise _not_found("试剂瓶不存在")
+
+        # 2. 锁品种，再锁瓶（与入库保持同样顺序）
+        chemical = chemical_crud.get_chemical_for_update(db, bottle.chemical_id)
+        if chemical is None:
+            raise _bad_request("该瓶所属化学品不存在或已删除")
+
+        bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no, for_update=True)
+        if bottle is None:
+            raise _not_found("试剂瓶不存在")
+
+        if bottle.status == BottleStatus.SCRAPPED:
+            raise _bad_request("该瓶已报废，不能出库")
+        if bottle.status != BottleStatus.IN_STOCK:
+            raise _bad_request("该瓶已用完，不能出库")
+
+        if body.weight_after >= body.weight_before:
+            raise _bad_request("出库后毛重必须小于出库前毛重")
+        if body.weight_after < bottle.tare_weight:
+            raise _bad_request("出库后毛重不能小于皮重")
+
+        quantity = body.weight_before - body.weight_after
+        if quantity <= 0:
+            raise _bad_request("出库量必须大于 0")
+        if quantity > chemical.stock:
+            raise _bad_request("出库量大于品种总库存，请先对账")
+
+        # 3. 与瓶记录比较，超过容差只提示
+        expected = bottle.current_weight
+        tolerance = max(WEIGHT_TOLERANCE_G, expected * WEIGHT_TOLERANCE_RATIO)
+        diff = abs(body.weight_before - expected)
+        if diff > tolerance:
+            weight_warning = (
+                f"出库前重量与瓶记录相差 {float(diff):.2f} g，"
+                "可能有未登记损耗或拿错瓶，请确认"
+            )
+
+        # 4. 写流水、更新瓶、扣减品种总库存
+        before_stock = chemical.stock
+        after_stock = before_stock - quantity
+        record = record_crud.create_record(
+            db,
+            {
+                "chemical_id": chemical.id,
+                "bottle_id": bottle.id,
+                "operator_id": operator.id,
+                "type": StockRecordType.OUT,
+                "quantity": quantity,
+                "weight_before": body.weight_before,
+                "weight_after": body.weight_after,
+                "before_stock": before_stock,
+                "after_stock": after_stock,
+                "purpose": body.purpose,
+            },
+        )
+
+        bottle.current_weight = body.weight_after
+        # 净量低于阈值视为用完；条码保留，后续可重新入库复用
+        if (body.weight_after - bottle.tare_weight) <= EMPTY_NET_THRESHOLD:
+            bottle.status = BottleStatus.EMPTY
+        chemical.stock = after_stock
+
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(record)
+    db.refresh(bottle)
+    db.refresh(chemical)
+
+    return StockOutResponse(
+        record=_record_out(
+            record,
+            chemical_name=chemical.chinese_name,
+            cas_no=chemical.cas_no,
+            bottle_no=bottle.bottle_no,
+            operator_name=operator_name,
+        ),
+        bottle=BottleOut.model_validate(bottle),
+        chemical_stock=float(chemical.stock),
+        weight_warning=weight_warning,
     )

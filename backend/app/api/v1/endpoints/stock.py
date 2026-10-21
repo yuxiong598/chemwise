@@ -4,10 +4,15 @@
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.user import User
-from app.schemas.stock import StockInRequest, StockInResponse
+from app.schemas.stock import (
+    StockInRequest,
+    StockInResponse,
+    StockOutRequest,
+    StockOutResponse,
+)
 from app.services import stock_service
 
 router = APIRouter()
@@ -25,3 +30,17 @@ def stock_in(
     current_user: User = Depends(require_admin),
 ):
     return stock_service.stock_in(db, body, current_user)
+
+
+@router.post(
+    "/out",
+    response_model=StockOutResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="化学品出库（登录用户，学生可出库）",
+)
+def stock_out(
+    body: StockOutRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return stock_service.stock_out(db, body, current_user)

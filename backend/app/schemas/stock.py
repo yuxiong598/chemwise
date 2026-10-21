@@ -62,3 +62,33 @@ class StockInResponse(BaseModel):
     record: StockRecordOut
     bottle: BottleOut
     chemical_stock: float
+
+
+class StockOutRequest(BaseModel):
+    """出库请求：前后各称一次，用量由后端按差值计算"""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    bottle_no: str = Field(min_length=1, max_length=50, description="瓶身企业内码")
+    weight_before: Decimal = Field(
+        gt=0, max_digits=10, decimal_places=4, description="出库前毛重(g)"
+    )
+    weight_after: Decimal = Field(
+        ge=0, max_digits=10, decimal_places=4, description="出库后毛重(g)"
+    )
+    purpose: str | None = Field(default=None, max_length=255, description="用途")
+
+    @field_validator("purpose", mode="before")
+    @classmethod
+    def empty_to_none(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+
+class StockOutResponse(BaseModel):
+    """出库结果：记录 + 瓶的最新状态 + 品种总库存 + 重量偏差提示"""
+    record: StockRecordOut
+    bottle: BottleOut
+    chemical_stock: float
+    # 出库前重量与瓶记录偏差超过容差时给出提示；不拦截，前端可让用户确认
+    weight_warning: str | None = None
