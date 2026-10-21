@@ -70,3 +70,13 @@ class ChemicalBottle(Base):
     def net_weight(self) -> Decimal:
         """当前净量(g) = 当前毛重 - 皮重，最小为 0"""
         return max(self.current_weight - self.tare_weight, Decimal("0"))
+
+    @property
+    def chemical_name(self) -> str | None:
+        """所属化学品中文名（响应模型用，便于前端直接展示）"""
+        return self.chemical.chinese_name if self.chemical else None
+
+    @property
+    def cas_no(self) -> str | None:
+        """所属化学品 CAS 号（响应模型用）"""
+        return self.chemical.cas_no if self.chemical else None

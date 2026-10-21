@@ -6,8 +6,10 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
+from app.models.chemical_bottle import BottleStatus
+from app.schemas.bottle import BottleOut
 from app.schemas.chemical import ChemicalCreate, ChemicalOut, ChemicalPage, ChemicalUpdate
-from app.services import chemical_service
+from app.services import chemical_service, stock_service
 
 router = APIRouter()
 
@@ -39,6 +41,22 @@ def list_chemicals(
 )
 def get_chemical(chemical_id: int, db: Session = Depends(get_db)):
     return chemical_service.get_chemical_or_404(db, chemical_id)
+
+
+@router.get(
+    "/{chemical_id}/bottles",
+    response_model=list[BottleOut],
+    summary="某化学品的试剂瓶列表",
+    dependencies=[Depends(get_current_user)],
+)
+def list_bottles(
+    chemical_id: int,
+    bottle_status: BottleStatus | None = Query(
+        None, alias="status", description="按状态筛选：in_stock / empty / scrapped"
+    ),
+    db: Session = Depends(get_db),
+):
+    return stock_service.list_bottles(db, chemical_id, bottle_status)
 
 
 @router.post(

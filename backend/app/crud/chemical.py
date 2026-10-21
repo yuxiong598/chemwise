@@ -17,6 +17,16 @@ def get_chemical(db: Session, chemical_id: int) -> Chemical | None:
     return db.scalar(stmt)
 
 
+def get_chemical_for_update(db: Session, chemical_id: int) -> Chemical | None:
+    """入库 / 出库前锁定化学品行，防止并发修改库存"""
+    stmt = (
+        select(Chemical)
+        .where(Chemical.id == chemical_id, Chemical.is_deleted.is_(False))
+        .with_for_update()
+    )
+    return db.scalar(stmt)
+
+
 def list_chemicals(
     db: Session,
     *,

@@ -3,7 +3,14 @@ v1 路由总入口：业务路由在这里统一注册
 """
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, chemical_categories, chemicals, users
+from app.api.v1.endpoints import (
+    auth,
+    bottles,
+    chemical_categories,
+    chemicals,
+    stock,
+    users,
+)
 
 api_router = APIRouter()
 
@@ -11,3 +18,5 @@ api_router.include_router(auth.router, prefix="/auth", tags=["认证"])
 api_router.include_router(users.router, prefix="/users", tags=["用户"])
 api_router.include_router(chemical_categories.router, prefix="/categories", tags=["化学品分类"])
 api_router.include_router(chemicals.router, prefix="/chemicals", tags=["化学品"])
+api_router.include_router(bottles.router, prefix="/bottles", tags=["试剂瓶"])
+api_router.include_router(stock.router, prefix="/stock", tags=["出入库"])
