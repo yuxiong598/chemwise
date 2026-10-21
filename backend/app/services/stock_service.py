@@ -1,9 +1,14 @@
 """
-出入库业务逻辑：瓶号校验、入库事务、行锁、库存快照
+出入库业务逻辑：瓶号校验、入库 / 出库事务、行锁、库存快照、记录查询与 Excel 导出
 """
+from datetime import date, datetime
 from decimal import Decimal
+from io import BytesIO
 
 from fastapi import HTTPException, status
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,6 +25,7 @@ from app.schemas.stock import (
     StockOutRequest,
     StockOutResponse,
     StockRecordOut,
+    StockRecordPage,
 )
 
 # 出库前重量与瓶记录的容差：1 g 与 1% 取较大值，超过只提示不拦截
@@ -292,3 +298,198 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
         chemical_stock=float(chemical.stock),
         weight_warning=weight_warning,
     )
+
+
+# ==================== 记录查询与导出 ====================
+
+EXPORT_HEADERS = [
+    "序号",
+    "类型",
+    "瓶码",
+    "化学品名称",
+    "CAS号",
+    "规格",
+    "纯度",
+    "入库量(g)",
+    "出库前重量(g)",
+    "出库后重量(g)",
+    "出库量(g)",
+    "操作前库存(g)",
+    "操作后库存(g)",
+    "操作人员",
+    "用途",
+    "操作时间",
+]
+
+EXPORT_COLUMN_WIDTHS = [6, 8, 18, 16, 14, 10, 8, 12, 14, 14, 12, 14, 14, 12, 20, 20]
+
+
+def _record_out_from_orm(record) -> StockRecordOut:
+    """记录已预加载 chemical / bottle / operator，转成响应对象"""
+    return _record_out(
+        record,
+        chemical_name=record.chemical.chinese_name,
+        cas_no=record.chemical.cas_no,
+        bottle_no=record.bottle.bottle_no,
+        operator_name=record.operator.real_name or record.operator.username,
+    )
+
+
+def _validate_date_range(start_date: date | None, end_date: date | None) -> None:
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise _bad_request("开始日期不能晚于结束日期")
+
+
+def list_records(
+    db: Session,
+    *,
+    page: int,
+    size: int,
+    record_type: StockRecordType | None = None,
+    chemical_id: int | None = None,
+    operator_id: int | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    keyword: str | None = None,
+) -> StockRecordPage:
+    """出入库记录分页查询"""
+    _validate_date_range(start_date, end_date)
+
+    records, total = record_crud.list_records(
+        db,
+        page=page,
+        size=size,
+        record_type=record_type,
+        chemical_id=chemical_id,
+        operator_id=operator_id,
+        start_date=start_date,
+        end_date=end_date,
+        keyword=keyword.strip() if keyword else None,
+    )
+    return StockRecordPage(
+        items=[_record_out_from_orm(record) for record in records],
+        total=total,
+        page=page,
+        size=size,
+    )
+
+
+def export_records(
+    db: Session,
+    *,
+    record_type: StockRecordType | None = None,
+    chemical_id: int | None = None,
+    operator_id: int | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    keyword: str | None = None,
+) -> tuple[bytes, str]:
+    """按筛选条件导出全部记录为 xlsx，返回 (文件内容, 文件名)"""
+    _validate_date_range(start_date, end_date)
+    keyword = keyword.strip() if keyword else None
+
+    records = record_crud.list_all_records(
+        db,
+        record_type=record_type,
+        chemical_id=chemical_id,
+        operator_id=operator_id,
+        start_date=start_date,
+        end_date=end_date,
+        keyword=keyword,
+    )
+
+    now = datetime.now()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "出入库记录"
+    sheet.sheet_view.showGridLines = False
+
+    # 标题行
+    sheet.merge_cells("A1:P1")
+    title_cell = sheet["A1"]
+    title_cell.value = "化学品出入库记录"
+    title_cell.font = Font(size=14, bold=True)
+    title_cell.alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[1].height = 28
+
+    # 筛选说明行
+    filter_parts = [
+        f"导出时间：{now:%Y-%m-%d %H:%M:%S}",
+        f"记录数：{len(records)}",
+    ]
+    if record_type is not None:
+        filter_parts.append("类型：" + ("入库" if record_type == StockRecordType.IN else "出库"))
+    if chemical_id is not None:
+        filter_parts.append(f"化学品ID：{chemical_id}")
+    if start_date is not None:
+        filter_parts.append(f"开始日期：{start_date}")
+    if end_date is not None:
+        filter_parts.append(f"结束日期：{end_date}")
+    if keyword:
+        filter_parts.append(f"关键字：{keyword}")
+    sheet.merge_cells("A2:P2")
+    summary_cell = sheet["A2"]
+    summary_cell.value = "；".join(filter_parts)
+    summary_cell.font = Font(size=10, color="595959")
+    summary_cell.alignment = Alignment(horizontal="left", vertical="center")
+
+    # 表头
+    header_fill = PatternFill("solid", fgColor="D9E2F3")
+    thin = Side(style="thin", color="B0B0B0")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal="center", vertical="center")
+    right = Alignment(horizontal="right", vertical="center")
+
+    for col, header in enumerate(EXPORT_HEADERS, 1):
+        cell = sheet.cell(row=3, column=col, value=header)
+        cell.font = Font(bold=True)
+        cell.fill = header_fill
+        cell.alignment = center
+        cell.border = border
+    sheet.row_dimensions[3].height = 24
+
+    # 数据行
+    for index, record in enumerate(records, 1):
+        row = index + 3
+        is_in = record.type == StockRecordType.IN
+        values = [
+            index,
+            "入库" if is_in else "出库",
+            record.bottle.bottle_no,
+            record.chemical.chinese_name,
+            record.chemical.cas_no or "",
+            record.chemical.specification or "",
+            record.chemical.purity or "",
+            float(record.quantity) if is_in else None,
+            float(record.weight_before)
+            if (not is_in and record.weight_before is not None)
+            else None,
+            float(record.weight_after)
+            if (not is_in and record.weight_after is not None)
+            else None,
+            float(record.quantity) if not is_in else None,
+            float(record.before_stock),
+            float(record.after_stock),
+            record.operator.real_name or record.operator.username,
+            record.purpose or "",
+            record.created_at.strftime("%Y-%m-%d %H:%M:%S") if record.created_at else "",
+        ]
+        for col, value in enumerate(values, 1):
+            cell = sheet.cell(row=row, column=col, value=value)
+            cell.border = border
+            if col in (1, 2, 16):
+                cell.alignment = center
+            elif col in (8, 9, 10, 11, 12, 13):
+                cell.alignment = right
+                cell.number_format = "0.00"
+
+    for col, width in enumerate(EXPORT_COLUMN_WIDTHS, 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:P{3 + len(records)}" if records else "A3:P3"
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    filename = f"出入库记录_{now:%Y%m%d_%H%M%S}.xlsx"
+    return buffer.getvalue(), filename

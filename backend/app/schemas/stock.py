@@ -64,6 +64,14 @@ class StockInResponse(BaseModel):
     chemical_stock: float
 
 
+class StockRecordPage(BaseModel):
+    """出入库记录分页结果"""
+    items: list[StockRecordOut]
+    total: int
+    page: int
+    size: int
+
+
 class StockOutRequest(BaseModel):
     """出库请求：前后各称一次，用量由后端按差值计算"""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")

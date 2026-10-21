@@ -1,17 +1,22 @@
 """
-出入库接口：入库仅管理员，出库后续在同一个路由文件里补
+出入库接口：入库仅管理员；出库、记录查询与导出所有登录用户可用
 """
-from fastapi import APIRouter, Depends, status
+from datetime import date
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
+from app.models.stock_record import StockRecordType
 from app.models.user import User
 from app.schemas.stock import (
     StockInRequest,
     StockInResponse,
     StockOutRequest,
     StockOutResponse,
+    StockRecordPage,
 )
 from app.services import stock_service
 
@@ -44,3 +49,74 @@ def stock_out(
     current_user: User = Depends(get_current_user),
 ):
     return stock_service.stock_out(db, body, current_user)
+
+
+@router.get(
+    "/records/export",
+    summary="导出出入库记录 Excel",
+    dependencies=[Depends(get_current_user)],
+)
+def export_records(
+    record_type: StockRecordType | None = Query(
+        None, alias="type", description="类型：in 入库 / out 出库"
+    ),
+    chemical_id: int | None = Query(None, ge=1, description="化学品 ID"),
+    operator_id: int | None = Query(None, ge=1, description="操作人 ID"),
+    start_date: date | None = Query(None, description="开始日期，如 2026-10-01"),
+    end_date: date | None = Query(None, description="结束日期，如 2026-10-31"),
+    keyword: str | None = Query(None, max_length=100, description="瓶码 / 名称 / CAS 关键字"),
+    db: Session = Depends(get_db),
+):
+    content, filename = stock_service.export_records(
+        db,
+        record_type=record_type,
+        chemical_id=chemical_id,
+        operator_id=operator_id,
+        start_date=start_date,
+        end_date=end_date,
+        keyword=keyword,
+    )
+    headers = {
+        "Content-Disposition": (
+            "attachment; filename=\"stock_records.xlsx\"; "
+            f"filename*=UTF-8''{quote(filename)}"
+        ),
+        "Cache-Control": "no-store",
+    }
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )
+
+
+@router.get(
+    "/records",
+    response_model=StockRecordPage,
+    summary="出入库记录分页查询",
+    dependencies=[Depends(get_current_user)],
+)
+def list_records(
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    size: int = Query(10, ge=1, le=100, description="每页条数"),
+    record_type: StockRecordType | None = Query(
+        None, alias="type", description="类型：in 入库 / out 出库"
+    ),
+    chemical_id: int | None = Query(None, ge=1, description="化学品 ID"),
+    operator_id: int | None = Query(None, ge=1, description="操作人 ID"),
+    start_date: date | None = Query(None, description="开始日期，如 2026-10-01"),
+    end_date: date | None = Query(None, description="结束日期，如 2026-10-31"),
+    keyword: str | None = Query(None, max_length=100, description="瓶码 / 名称 / CAS 关键字"),
+    db: Session = Depends(get_db),
+):
+    return stock_service.list_records(
+        db,
+        page=page,
+        size=size,
+        record_type=record_type,
+        chemical_id=chemical_id,
+        operator_id=operator_id,
+        start_date=start_date,
+        end_date=end_date,
+        keyword=keyword,
+    )
