@@ -3,6 +3,8 @@
 - 启动时由 main.py 自动调用
 - 也可手动执行（在 backend 目录下）：python -m app.utils.init_db
 """
+from sqlalchemy import select
+
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
@@ -16,9 +18,12 @@ def create_tables() -> None:
 
 
 def create_init_admin() -> None:
-    """若管理员用户名不存在则创建，已存在则跳过（不会覆盖密码）"""
+    """首次创建管理员；已有管理员时跳过，避免改名后重新创建默认账号。"""
     db = SessionLocal()
     try:
+        if db.scalar(select(User.id).where(User.role == UserRole.ADMIN).limit(1)) is not None:
+            print("[init_db] 已存在管理员，跳过创建")
+            return
         if user_crud.get_user_by_username(db, settings.INIT_ADMIN_USERNAME):
             print(f"[init_db] 管理员 {settings.INIT_ADMIN_USERNAME} 已存在，跳过创建")
             return

@@ -57,6 +57,12 @@ const routes = [
         meta: { title: '系统管理', icon: 'Setting', adminOnly: true },
         children: [
           {
+            path: 'users',
+            name: 'UserList',
+            component: () => import('@/views/user/index.vue'),
+            meta: { title: '用户管理', icon: 'UserFilled', adminOnly: true }
+          },
+          {
             path: 'chemicals',
             name: 'ChemicalList',
             component: () => import('@/views/chemical/index.vue'),
