@@ -1,7 +1,8 @@
 """
 试剂瓶表 ORM 模型
 - 一个化学品（品种）可以有多个物理瓶，每瓶用瓶身自带的企业内部条码唯一标识
-- 净量不落库：net_weight = current_weight - tare_weight
+- 实验室空瓶不复用：瓶号一旦入库，再次入库会被拒绝
+- 库存按带瓶毛重计算；净量 = current_weight - tare_weight 仅供台账参考
 """
 import enum
 from datetime import datetime
@@ -21,8 +22,8 @@ if TYPE_CHECKING:
 class BottleStatus(str, enum.Enum):
     """试剂瓶状态"""
     IN_STOCK = "in_stock"    # 在库
-    EMPTY = "empty"          # 已用完，可重新入库复用
-    SCRAPPED = "scrapped"    # 已报废，条码不再复用
+    EMPTY = "empty"          # 已用完（空瓶不复用）
+    SCRAPPED = "scrapped"    # 已报废
 
 
 class ChemicalBottle(Base):

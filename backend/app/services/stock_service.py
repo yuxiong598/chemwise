@@ -9,21 +9,26 @@ from fastapi import HTTPException, status
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.crud import chemical as chemical_crud
 from app.crud import chemical_bottle as bottle_crud
 from app.crud import stock_record as record_crud
+from app.models.chemical import Chemical
 from app.models.chemical_bottle import BottleStatus, ChemicalBottle
 from app.models.stock_record import StockRecordType
 from app.models.user import User
 from app.schemas.bottle import BottleOut
 from app.schemas.stock import (
+    StockCheckOut,
     StockInRequest,
     StockInResponse,
     StockOutRequest,
     StockOutResponse,
+    StockRecalcAllOut,
+    StockRecalcOut,
     StockRecordOut,
     StockRecordPage,
 )
@@ -31,7 +36,7 @@ from app.schemas.stock import (
 # 出库前重量与瓶记录的容差：1 g 与 1% 取较大值，超过只提示不拦截
 WEIGHT_TOLERANCE_G = Decimal("1")
 WEIGHT_TOLERANCE_RATIO = Decimal("0.01")
-# 净量低于该值视为已用完，瓶状态置为 empty
+# 参考净量低于该值视为已用完，瓶状态置为 empty，残余带瓶质量一次性核销
 EMPTY_NET_THRESHOLD = Decimal("0.5")
 
 
@@ -76,6 +81,8 @@ def _record_out(
         id=record.id,
         type=record.type,
         quantity=float(record.quantity),
+        loss_weight=float(record.loss_weight),
+        residual_weight=float(record.residual_weight),
         weight_before=float(record.weight_before) if record.weight_before is not None else None,
         weight_after=float(record.weight_after) if record.weight_after is not None else None,
         before_stock=float(record.before_stock),
@@ -95,9 +102,9 @@ def _record_out(
 def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInResponse:
     """
     入库：仅管理员
-    - 同一事务内锁定化学品行，再按瓶号锁定 / 新建瓶
-    - 新瓶：创建；已用完的旧瓶：复用；仍在库 / 已报废 / 属于其他品种：拒绝
-    - 净量 = 毛重 - 皮重，写入流水并累加品种总库存
+    - 实验室空瓶不复用：瓶号已存在（无论状态）直接拒绝
+    - 库存按带瓶毛重记录；皮重只作参考净量，不参与库存扣减
+    - 同一事务内锁品种行、建瓶、写流水、累加带瓶库存
     """
     operator_name = operator.real_name or operator.username
 
@@ -107,48 +114,28 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
         if chemical is None:
             raise _not_found("化学品不存在")
 
-        # 2. 按瓶号找瓶并加锁
+        # 2. 瓶号唯一；实验室空瓶不复用，存在即拒绝
         bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no, for_update=True)
-
         if bottle is not None:
-            if bottle.chemical_id != chemical.id:
-                raise _bad_request("该瓶号已绑定其他化学品，不能入库")
-            if bottle.status == BottleStatus.SCRAPPED:
-                raise _bad_request("该瓶已报废，不能入库")
-            if bottle.status == BottleStatus.IN_STOCK:
-                raise _bad_request("该瓶仍在库，不能重复入库")
+            raise _bad_request("该瓶号已使用，实验室空瓶不复用")
 
-            # 已用完的瓶：复用，皮重不传则沿用原值
-            tare = body.tare_weight if body.tare_weight is not None else bottle.tare_weight
-            if body.gross_weight <= tare:
-                raise _bad_request("毛重必须大于皮重")
+        tare = body.tare_weight if body.tare_weight is not None else Decimal("0")
+        if body.gross_weight <= tare:
+            raise _bad_request("毛重必须大于皮重")
 
-            bottle.tare_weight = tare
-            bottle.initial_weight = body.gross_weight
-            bottle.current_weight = body.gross_weight
-            bottle.status = BottleStatus.IN_STOCK
-        else:
-            # 新瓶：皮重不传按 0 处理
-            tare = body.tare_weight if body.tare_weight is not None else Decimal("0")
-            if body.gross_weight <= tare:
-                raise _bad_request("毛重必须大于皮重")
+        bottle = ChemicalBottle(
+            bottle_no=body.bottle_no,
+            chemical_id=chemical.id,
+            tare_weight=tare,
+            initial_weight=body.gross_weight,
+            current_weight=body.gross_weight,
+            status=BottleStatus.IN_STOCK,
+        )
+        db.add(bottle)
+        db.flush()  # 拿到瓶 id
 
-            bottle = ChemicalBottle(
-                bottle_no=body.bottle_no,
-                chemical_id=chemical.id,
-                tare_weight=tare,
-                initial_weight=body.gross_weight,
-                current_weight=body.gross_weight,
-                status=BottleStatus.IN_STOCK,
-            )
-            db.add(bottle)
-            db.flush()  # 拿到瓶 id
-
-        quantity = body.gross_weight - tare
-        if quantity <= 0:
-            raise _bad_request("入库净量必须大于 0")
-
-        # 3. 写流水 + 累加品种总库存
+        # 3. 入库量 = 带瓶毛重；写流水并累加带瓶库存
+        quantity = body.gross_weight
         before_stock = chemical.stock
         after_stock = before_stock + quantity
         record = record_crud.create_record(
@@ -159,6 +146,8 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
                 "operator_id": operator.id,
                 "type": StockRecordType.IN,
                 "quantity": quantity,
+                "loss_weight": Decimal("0"),
+                "residual_weight": Decimal("0"),
                 "weight_before": None,
                 "weight_after": body.gross_weight,
                 "before_stock": before_stock,
@@ -201,9 +190,11 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
 def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutResponse:
     """
     出库：登录用户均可（学生可出库）
-    - 用量 = 出库前毛重 - 出库后毛重
-    - 先用无锁查询拿到瓶所属品种，再按「品种 -> 瓶」的固定顺序加行锁，避免与入库死锁
-    - 出库前重量与瓶记录偏差超过容差时只返回提示，不拦截
+    - 用量 Q = 出库前毛重 - 出库后毛重
+    - 未登记损耗 L = 瓶记录毛重 - 实际出库前毛重（负数表示瓶变重）
+    - 空瓶残余 R = 出库后毛重（仅当参考净量 <= 0.5 g 置 empty 时）
+    - 带瓶库存 after = before - Q - L - R
+    - 先用无锁查询拿到瓶所属品种，再按「品种 -> 瓶」的固定顺序加行锁
     """
     operator_name = operator.real_name or operator.username
     weight_warning = None
@@ -236,22 +227,27 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
         quantity = body.weight_before - body.weight_after
         if quantity <= 0:
             raise _bad_request("出库量必须大于 0")
-        if quantity > chemical.stock:
-            raise _bad_request("出库量大于品种总库存，请先对账")
 
-        # 3. 与瓶记录比较，超过容差只提示
+        # 3. 与瓶记录比较：损耗 = 瓶记录毛重 - 实际出库前毛重
         expected = bottle.current_weight
+        loss = expected - body.weight_before
         tolerance = max(WEIGHT_TOLERANCE_G, expected * WEIGHT_TOLERANCE_RATIO)
-        diff = abs(body.weight_before - expected)
-        if diff > tolerance:
+        if abs(loss) > tolerance:
             weight_warning = (
-                f"出库前重量与瓶记录相差 {float(diff):.2f} g，"
-                "可能有未登记损耗或拿错瓶，请确认"
+                f"出库前重量与瓶记录相差 {float(abs(loss)):.2f} g，"
+                "已按未登记损耗调账，请确认是否拿错瓶"
             )
 
-        # 4. 写流水、更新瓶、扣减品种总库存
+        # 4. 空瓶：参考净量 <= 0.5 g 时置 empty，剩余带瓶质量一次性核销
+        will_be_empty = (body.weight_after - bottle.tare_weight) <= EMPTY_NET_THRESHOLD
+        residual = body.weight_after if will_be_empty else Decimal("0")
+
         before_stock = chemical.stock
-        after_stock = before_stock - quantity
+        after_stock = before_stock - quantity - loss - residual
+        if after_stock < 0:
+            raise _bad_request("库存对账异常：用量/损耗大于当前库存，请先按瓶重算库存")
+
+        # 5. 写流水、更新瓶、扣减带瓶库存
         record = record_crud.create_record(
             db,
             {
@@ -260,6 +256,8 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
                 "operator_id": operator.id,
                 "type": StockRecordType.OUT,
                 "quantity": quantity,
+                "loss_weight": loss,
+                "residual_weight": residual,
                 "weight_before": body.weight_before,
                 "weight_after": body.weight_after,
                 "before_stock": before_stock,
@@ -269,8 +267,7 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
         )
 
         bottle.current_weight = body.weight_after
-        # 净量低于阈值视为用完；条码保留，后续可重新入库复用
-        if (body.weight_after - bottle.tare_weight) <= EMPTY_NET_THRESHOLD:
+        if will_be_empty:
             bottle.status = BottleStatus.EMPTY
         chemical.stock = after_stock
 
@@ -300,6 +297,96 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
     )
 
 
+# ==================== 库存对账 / 重算 ====================
+
+def _bottle_stock_sum(db: Session, chemical_id: int) -> Decimal:
+    """按在库瓶的带瓶毛重汇总"""
+    stmt = select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0)).where(
+        ChemicalBottle.chemical_id == chemical_id,
+        ChemicalBottle.status == BottleStatus.IN_STOCK,
+    )
+    return db.scalar(stmt) or Decimal("0")
+
+
+def get_stock_check(db: Session, chemical_id: int) -> StockCheckOut:
+    """对比缓存库存与按瓶汇总，只读"""
+    chemical = chemical_crud.get_chemical(db, chemical_id)
+    if chemical is None:
+        raise _not_found("化学品不存在")
+
+    cached = chemical.stock
+    bottle_sum = _bottle_stock_sum(db, chemical_id)
+    return StockCheckOut(
+        chemical_id=chemical.id,
+        chinese_name=chemical.chinese_name,
+        stock_cached=float(cached),
+        stock_bottles=float(bottle_sum),
+        diff=float(bottle_sum - cached),
+    )
+
+
+def recalc_stock(db: Session, chemical_id: int) -> StockRecalcOut:
+    """按在库瓶重算单个品种的带瓶库存，仅管理员"""
+    try:
+        chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
+        if chemical is None:
+            raise _not_found("化学品不存在")
+
+        old_stock = chemical.stock
+        new_stock = _bottle_stock_sum(db, chemical_id)
+        chemical.stock = new_stock
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return StockRecalcOut(
+        chemical_id=chemical.id,
+        chinese_name=chemical.chinese_name,
+        old_stock=float(old_stock),
+        new_stock=float(new_stock),
+        diff=float(new_stock - old_stock),
+    )
+
+
+def recalc_all_stocks(db: Session) -> StockRecalcAllOut:
+    """按在库瓶重算全部未删除品种的库存，仅管理员"""
+    items: list[StockRecalcOut] = []
+    changed = 0
+    try:
+        chemicals = list(
+            db.scalars(
+                select(Chemical)
+                .where(Chemical.is_deleted.is_(False))
+                .with_for_update()
+            )
+        )
+        for chemical in chemicals:
+            old_stock = chemical.stock
+            new_stock = _bottle_stock_sum(db, chemical.id)
+            chemical.stock = new_stock
+            if new_stock != old_stock:
+                changed += 1
+            items.append(
+                StockRecalcOut(
+                    chemical_id=chemical.id,
+                    chinese_name=chemical.chinese_name,
+                    old_stock=float(old_stock),
+                    new_stock=float(new_stock),
+                    diff=float(new_stock - old_stock),
+                )
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return StockRecalcAllOut(items=items, changed=changed)
+
+
 # ==================== 记录查询与导出 ====================
 
 EXPORT_HEADERS = [
@@ -310,18 +397,22 @@ EXPORT_HEADERS = [
     "CAS号",
     "规格",
     "纯度",
-    "入库量(g)",
-    "出库前重量(g)",
-    "出库后重量(g)",
-    "出库量(g)",
-    "操作前库存(g)",
-    "操作后库存(g)",
+    "入库量(带瓶,g)",
+    "出库前(带瓶,g)",
+    "出库后(带瓶,g)",
+    "出库量(带瓶差值,g)",
+    "未登记损耗(g)",
+    "空瓶残余(g)",
+    "操作前库存(带瓶,g)",
+    "操作后库存(带瓶,g)",
     "操作人员",
     "用途",
     "操作时间",
 ]
 
-EXPORT_COLUMN_WIDTHS = [6, 8, 18, 16, 14, 10, 8, 12, 14, 14, 12, 14, 14, 12, 20, 20]
+EXPORT_COLUMN_WIDTHS = [
+    6, 8, 18, 16, 14, 10, 8, 16, 16, 16, 18, 14, 14, 18, 18, 12, 20, 20
+]
 
 
 def _record_out_from_orm(record) -> StockRecordOut:
@@ -405,9 +496,9 @@ def export_records(
     sheet.sheet_view.showGridLines = False
 
     # 标题行
-    sheet.merge_cells("A1:P1")
+    sheet.merge_cells("A1:R1")
     title_cell = sheet["A1"]
-    title_cell.value = "化学品出入库记录"
+    title_cell.value = "化学品出入库记录（库存按带瓶质量）"
     title_cell.font = Font(size=14, bold=True)
     title_cell.alignment = Alignment(horizontal="center", vertical="center")
     sheet.row_dimensions[1].height = 28
@@ -427,7 +518,7 @@ def export_records(
         filter_parts.append(f"结束日期：{end_date}")
     if keyword:
         filter_parts.append(f"关键字：{keyword}")
-    sheet.merge_cells("A2:P2")
+    sheet.merge_cells("A2:R2")
     summary_cell = sheet["A2"]
     summary_cell.value = "；".join(filter_parts)
     summary_cell.font = Font(size=10, color="595959")
@@ -468,6 +559,8 @@ def export_records(
             if (not is_in and record.weight_after is not None)
             else None,
             float(record.quantity) if not is_in else None,
+            float(record.loss_weight) if not is_in else None,
+            float(record.residual_weight) if not is_in else None,
             float(record.before_stock),
             float(record.after_stock),
             record.operator.real_name or record.operator.username,
@@ -477,9 +570,9 @@ def export_records(
         for col, value in enumerate(values, 1):
             cell = sheet.cell(row=row, column=col, value=value)
             cell.border = border
-            if col in (1, 2, 16):
+            if col in (1, 2, 18):
                 cell.alignment = center
-            elif col in (8, 9, 10, 11, 12, 13):
+            elif col in (8, 9, 10, 11, 12, 13, 14, 15):
                 cell.alignment = right
                 cell.number_format = "0.00"
 
@@ -487,7 +580,7 @@ def export_records(
         sheet.column_dimensions[get_column_letter(col)].width = width
 
     sheet.freeze_panes = "A4"
-    sheet.auto_filter.ref = f"A3:P{3 + len(records)}" if records else "A3:P3"
+    sheet.auto_filter.ref = f"A3:R{3 + len(records)}" if records else "A3:R3"
 
     buffer = BytesIO()
     workbook.save(buffer)

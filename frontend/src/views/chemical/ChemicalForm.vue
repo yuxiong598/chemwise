@@ -16,7 +16,7 @@
       class="stock-alert"
     />
 
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
+    <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" @submit.prevent>
       <el-row :gutter="16">
         <el-col :span="12">
           <el-form-item label="中文名" prop="chinese_name">
@@ -62,11 +62,11 @@
         <el-col :span="12">
           <el-form-item label="库存单位">
             <el-input model-value="g" disabled />
-            <div class="form-tip">库存统一按 g 计量</div>
+            <div class="form-tip">库存按带瓶质量记（含瓶），皮重仅作参考</div>
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="最低库存" prop="min_stock">
+          <el-form-item label="最低库存（带瓶）" prop="min_stock">
             <el-input-number
               v-model="form.min_stock"
               :min="0"
@@ -76,7 +76,7 @@
               controls-position="right"
               style="width: 100%"
             />
-            <div class="form-tip">单位 g，低于此值提示库存不足</div>
+            <div class="form-tip">单位 g（带瓶质量），低于此值提示库存不足</div>
           </el-form-item>
         </el-col>
       </el-row>
@@ -120,7 +120,7 @@ const form = reactive({
 
 const stockTip = computed(() =>
   props.chemical
-    ? `当前库存 ${formatWeight(props.chemical.stock)}，库存只能通过出入库修改`
+    ? `当前库存 ${formatWeight(props.chemical.stock)}（带瓶质量），库存只能通过出入库修改`
     : ''
 )
 
@@ -140,7 +140,7 @@ const rules = {
   ],
   category_id: [{ required: true, message: '请选择分类', trigger: 'change' }],
   cas_no: [{ validator: validateCas, trigger: 'blur' }],
-  min_stock: [{ required: true, message: '请输入最低库存', trigger: 'blur' }]
+  min_stock: [{ required: true, message: '请输入最低库存（带瓶）', trigger: 'blur' }]
 }
 
 /** 打开弹窗时把行数据填进表单 */

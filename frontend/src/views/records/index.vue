@@ -84,24 +84,34 @@
         <el-table-column prop="chemical_name" label="化学品名称" min-width="120" />
         <el-table-column prop="cas_no" label="CAS 号" width="120" />
         <el-table-column prop="operator_name" label="操作人员" width="110" />
-        <el-table-column label="入库量" width="100" align="right">
+        <el-table-column label="入库量（带瓶）" width="120" align="right">
           <template #default="{ row }">
             {{ row.type === 'in' ? formatWeight(row.quantity) : '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="出库前重量" width="120" align="right">
+        <el-table-column label="出库前（带瓶）" width="120" align="right">
           <template #default="{ row }">
             {{ row.type === 'out' ? formatWeight(row.weight_before) : '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="出库后重量" width="120" align="right">
+        <el-table-column label="出库后（带瓶）" width="120" align="right">
           <template #default="{ row }">
             {{ row.type === 'out' ? formatWeight(row.weight_after) : '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="出库量" width="100" align="right">
+        <el-table-column label="出库量（差值）" width="110" align="right">
           <template #default="{ row }">
             {{ row.type === 'out' ? formatWeight(row.quantity) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="未登记损耗" width="110" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'out' ? formatWeight(row.loss_weight) : '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="空瓶残余" width="100" align="right">
+          <template #default="{ row }">
+            {{ row.type === 'out' ? formatWeight(row.residual_weight) : '-' }}
           </template>
         </el-table-column>
         <el-table-column prop="purpose" label="用途" min-width="140" show-overflow-tooltip />

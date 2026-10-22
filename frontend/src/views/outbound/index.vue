@@ -3,7 +3,9 @@
     <template #header>
       <div class="card-header">
         <span>化学品出库</span>
-        <span class="header-tip">出库量 = 出库前毛重 − 出库后毛重；学生可出库</span>
+        <span class="header-tip">
+          出库量 = 出库前带瓶毛重 − 出库后带瓶毛重；学生可出库
+        </span>
       </div>
     </template>
 
@@ -60,7 +62,7 @@
           <el-descriptions-item label="规格 / 纯度">
             {{ selectedChemical.specification || '-' }} / {{ selectedChemical.purity || '-' }}
           </el-descriptions-item>
-          <el-descriptions-item label="当前总库存">
+          <el-descriptions-item label="当前库存（带瓶）">
             {{ formatWeight(selectedChemical.stock) }}
           </el-descriptions-item>
         </el-descriptions>
@@ -104,13 +106,13 @@
         @current-change="selectBottle"
       >
         <el-table-column prop="bottle_no" label="瓶号" min-width="160" />
-        <el-table-column label="皮重" width="100" align="right">
+        <el-table-column label="皮重（参考）" width="110" align="right">
           <template #default="{ row }">{{ formatWeight(row.tare_weight) }}</template>
         </el-table-column>
-        <el-table-column label="当前毛重" width="110" align="right">
+        <el-table-column label="当前毛重（带瓶）" width="140" align="right">
           <template #default="{ row }">{{ formatWeight(row.current_weight) }}</template>
         </el-table-column>
-        <el-table-column label="剩余净量" width="110" align="right">
+        <el-table-column label="参考净量" width="110" align="right">
           <template #default="{ row }">{{ formatWeight(row.net_weight) }}</template>
         </el-table-column>
         <el-table-column label="最近更新" min-width="170">
@@ -124,7 +126,7 @@
         :closable="false"
         show-icon
         class="selected-alert"
-        :title="`已选瓶号：${selectedBottle.bottle_no}，瓶记录毛重 ${formatWeight(selectedBottle.current_weight)}，净量 ${formatWeight(selectedBottle.net_weight)}`"
+        :title="`已选瓶号：${selectedBottle.bottle_no}，瓶记录带瓶毛重 ${formatWeight(selectedBottle.current_weight)}，参考净量 ${formatWeight(selectedBottle.net_weight)}`"
       />
     </div>
 
@@ -135,18 +137,18 @@
         :closable="false"
         show-icon
         title="天平尚未接入"
-        description="当前请人工输入出库前毛重；接入 RS232 天平后自动读取，人工输入保留为兜底。"
+        description="当前请人工输入出库前带瓶毛重；接入 RS232 天平后自动读取，人工输入保留为兜底。"
         class="step-alert"
       />
 
-      <el-form label-width="140px" class="step-form">
+      <el-form label-width="160px" class="step-form">
         <el-form-item label="瓶号">
           <span>{{ selectedBottle?.bottle_no || '-' }}</span>
         </el-form-item>
-        <el-form-item label="瓶记录毛重">
+        <el-form-item label="瓶记录毛重（带瓶）">
           <span>{{ formatWeight(selectedBottle?.current_weight) }}</span>
         </el-form-item>
-        <el-form-item label="出库前毛重（g）" required>
+        <el-form-item label="出库前毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.weight_before"
             :min="0"
@@ -191,11 +193,11 @@
         class="step-alert"
       />
 
-      <el-form label-width="140px" class="step-form">
-        <el-form-item label="出库前毛重">
+      <el-form label-width="160px" class="step-form">
+        <el-form-item label="出库前毛重（带瓶）">
           <span>{{ formatWeight(form.weight_before) }}</span>
         </el-form-item>
-        <el-form-item label="出库后毛重（g）" required>
+        <el-form-item label="出库后毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.weight_after"
             :min="0"
@@ -206,7 +208,7 @@
             style="width: 220px"
           />
         </el-form-item>
-        <el-form-item label="预计用量">
+        <el-form-item label="预计用量（差值）">
           <el-tag type="success" size="large">{{ formatWeight(usage) }}</el-tag>
         </el-form-item>
         <el-form-item label="用途">
@@ -225,10 +227,10 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="化学品">{{ selectedChemical?.chinese_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="瓶号">{{ selectedBottle?.bottle_no || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="出库前毛重">{{ formatWeight(form.weight_before) }}</el-descriptions-item>
-        <el-descriptions-item label="出库后毛重">{{ formatWeight(form.weight_after) }}</el-descriptions-item>
-        <el-descriptions-item label="预计用量">{{ formatWeight(usage) }}</el-descriptions-item>
-        <el-descriptions-item label="皮重">{{ formatWeight(selectedBottle?.tare_weight) }}</el-descriptions-item>
+        <el-descriptions-item label="出库前（带瓶）">{{ formatWeight(form.weight_before) }}</el-descriptions-item>
+        <el-descriptions-item label="出库后（带瓶）">{{ formatWeight(form.weight_after) }}</el-descriptions-item>
+        <el-descriptions-item label="预计用量（差值）">{{ formatWeight(usage) }}</el-descriptions-item>
+        <el-descriptions-item label="皮重（参考）">{{ formatWeight(selectedBottle?.tare_weight) }}</el-descriptions-item>
       </el-descriptions>
     </div>
 
@@ -253,10 +255,16 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="化学品">{{ result.record.chemical_name }}</el-descriptions-item>
         <el-descriptions-item label="瓶号">{{ result.bottle.bottle_no }}</el-descriptions-item>
-        <el-descriptions-item label="出库前毛重">{{ formatWeight(result.record.weight_before) }}</el-descriptions-item>
-        <el-descriptions-item label="出库后毛重">{{ formatWeight(result.record.weight_after) }}</el-descriptions-item>
-        <el-descriptions-item label="出库量">{{ formatWeight(result.record.quantity) }}</el-descriptions-item>
-        <el-descriptions-item label="品种总库存">{{ formatWeight(result.chemical_stock) }}</el-descriptions-item>
+        <el-descriptions-item label="出库前（带瓶）">{{ formatWeight(result.record.weight_before) }}</el-descriptions-item>
+        <el-descriptions-item label="出库后（带瓶）">{{ formatWeight(result.record.weight_after) }}</el-descriptions-item>
+        <el-descriptions-item label="出库量（差值）">{{ formatWeight(result.record.quantity) }}</el-descriptions-item>
+        <el-descriptions-item label="未登记损耗">
+          {{ formatWeight(result.record.loss_weight) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="空瓶残余核销">
+          {{ formatWeight(result.record.residual_weight) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="品种库存（带瓶）">{{ formatWeight(result.chemical_stock) }}</el-descriptions-item>
         <el-descriptions-item label="瓶状态">
           {{ bottleStatusLabel[result.bottle.status] }}
         </el-descriptions-item>
@@ -340,7 +348,7 @@ const weightDiffText = computed(() => {
   const diff = Number(form.weight_before) - expected
   const tolerance = Math.max(1, expected * 0.01)
   if (Math.abs(diff) <= tolerance) return ''
-  return `出库前毛重与瓶记录相差 ${Math.abs(diff).toFixed(2)} g，提交后系统会提示可能有未登记损耗或拿错瓶。`
+  return `出库前带瓶毛重与瓶记录相差 ${Math.abs(diff).toFixed(2)} g，提交后系统会按未登记损耗调账，请确认是否拿错瓶。`
 })
 
 function chemicalLabel(chemical) {

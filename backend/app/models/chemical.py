@@ -38,12 +38,12 @@ class Chemical(Base):
     unit: Mapped[str] = mapped_column(
         String(20), default="g", server_default="g", comment="库存单位，当前统一为 g"
     )
-    # 当前总库存 = 所有在库瓶净量之和，只能通过出入库修改；v3 起保留 4 位小数
+    # 带瓶总库存 = 所有在库瓶当前毛重之和；皮重只作参考净量，不参与库存计算
     stock: Mapped[Decimal] = mapped_column(
-        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="当前总库存(g)"
+        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="当前带瓶总库存(g)"
     )
     min_stock: Mapped[Decimal] = mapped_column(
-        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="最低库存(g)，低于此值预警"
+        Numeric(10, 4), default=Decimal("0"), server_default="0", comment="最低带瓶库存(g)，低于此值预警"
     )
     is_deleted: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="0", comment="软删除：0 正常 1 已删除"

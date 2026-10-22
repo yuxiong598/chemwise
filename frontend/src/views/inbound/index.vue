@@ -68,7 +68,7 @@
           <el-descriptions-item label="规格 / 纯度">
             {{ selectedChemical.specification || '-' }} / {{ selectedChemical.purity || '-' }}
           </el-descriptions-item>
-          <el-descriptions-item label="当前总库存">
+          <el-descriptions-item label="当前库存（带瓶）">
             {{ formatWeight(selectedChemical.stock) }}
           </el-descriptions-item>
         </el-descriptions>
@@ -84,12 +84,12 @@
         :closable="false"
         show-icon
         title="天平尚未接入"
-        description="当前请人工输入毛重和皮重；接入 RS232 天平后会自动读取，人工输入保留为兜底。"
+        description="当前请人工输入带瓶毛重；接入 RS232 天平后会自动读取，人工输入保留为兜底。"
         class="step-alert"
       />
 
-      <el-form label-width="120px" class="step-form">
-        <el-form-item label="毛重（g）" required>
+      <el-form label-width="140px" class="step-form">
+        <el-form-item label="毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.gross_weight"
             :min="0"
@@ -99,10 +99,10 @@
             controls-position="right"
             style="width: 220px"
           />
-          <span class="form-tip">瓶 + 内容物的总重量</span>
+          <span class="form-tip">瓶 + 内容物的总重量，库存按此值记录</span>
         </el-form-item>
 
-        <el-form-item label="皮重（g）">
+        <el-form-item label="皮重（g，选填）">
           <el-input-number
             v-model="form.tare_weight"
             :min="0"
@@ -112,12 +112,18 @@
             controls-position="right"
             style="width: 220px"
           />
-          <span class="form-tip">空瓶 + 瓶盖重量；新瓶必须填写，旧瓶可沿用原皮重</span>
+          <span class="form-tip">只用于参考净量和判断用完，不参与库存扣减</span>
         </el-form-item>
 
-        <el-form-item label="预计净量">
-          <el-tag type="success" size="large">{{ formatWeight(netWeight) }}</el-tag>
-          <span class="form-tip">净量 = 毛重 − 皮重，提交时以后端计算为准</span>
+        <el-form-item label="入库量（带瓶）">
+          <el-tag type="success" size="large">{{ formatWeight(stockQuantity) }}</el-tag>
+          <span class="form-tip">库存增加的就是这个带瓶质量</span>
+        </el-form-item>
+
+        <el-form-item label="参考净量">
+          <span v-if="referenceNetWeight !== null">{{ formatWeight(referenceNetWeight) }}</span>
+          <span v-else class="form-tip">未填皮重，无法计算参考净量</span>
+          <span class="form-tip">净量 = 毛重 − 皮重，仅供参考</span>
         </el-form-item>
       </el-form>
     </div>
@@ -129,7 +135,7 @@
         :closable="false"
         show-icon
         title="请扫描或输入瓶身企业条码"
-        description="扫描枪等同于键盘输入，扫描后会自动填入；手工输入后按回车进入下一步。"
+        description="每个瓶号只能入库一次，实验室空瓶不复用；扫描枪等同于键盘输入，手工输入后按回车进入下一步。"
         class="step-alert"
       />
 
@@ -139,7 +145,7 @@
             ref="bottleInputRef"
             v-model.trim="form.bottle_no"
             maxlength="50"
-            placeholder="扫描瓶身条码，或手工输入条码数字"
+            placeholder="扫描瓶身条码，或手工输入，如 1123456790406"
             style="width: 420px"
             @keyup.enter="nextStep"
           />
@@ -156,9 +162,11 @@
         <el-descriptions-item label="化学品">{{ selectedChemical?.chinese_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="CAS 号">{{ selectedChemical?.cas_no || '-' }}</el-descriptions-item>
         <el-descriptions-item label="瓶号">{{ form.bottle_no }}</el-descriptions-item>
-        <el-descriptions-item label="毛重">{{ formatWeight(form.gross_weight) }}</el-descriptions-item>
-        <el-descriptions-item label="皮重">{{ formatWeight(form.tare_weight) }}</el-descriptions-item>
-        <el-descriptions-item label="入库净量">{{ formatWeight(netWeight) }}</el-descriptions-item>
+        <el-descriptions-item label="毛重（带瓶）">{{ formatWeight(form.gross_weight) }}</el-descriptions-item>
+        <el-descriptions-item label="皮重（参考）">
+          {{ form.tare_weight === null ? '未填' : formatWeight(form.tare_weight) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="入库量（带瓶）">{{ formatWeight(stockQuantity) }}</el-descriptions-item>
       </el-descriptions>
 
       <el-form label-width="120px" class="step-form">
@@ -191,9 +199,9 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="化学品">{{ result.record.chemical_name }}</el-descriptions-item>
         <el-descriptions-item label="瓶号">{{ result.bottle.bottle_no }}</el-descriptions-item>
-        <el-descriptions-item label="入库量">{{ formatWeight(result.record.quantity) }}</el-descriptions-item>
+        <el-descriptions-item label="入库量（带瓶）">{{ formatWeight(result.record.quantity) }}</el-descriptions-item>
         <el-descriptions-item label="瓶当前毛重">{{ formatWeight(result.bottle.current_weight) }}</el-descriptions-item>
-        <el-descriptions-item label="品种总库存">{{ formatWeight(result.chemical_stock) }}</el-descriptions-item>
+        <el-descriptions-item label="品种库存（带瓶）">{{ formatWeight(result.chemical_stock) }}</el-descriptions-item>
         <el-descriptions-item label="操作人">{{ result.record.operator_name }}</el-descriptions-item>
       </el-descriptions>
 
@@ -249,7 +257,7 @@ const bottleInputRef = ref()
 const form = reactive({
   chemical_id: null,
   gross_weight: 0,
-  tare_weight: 0,
+  tare_weight: null,
   bottle_no: '',
   purpose: ''
 })
@@ -258,7 +266,12 @@ const selectedChemical = computed(() =>
   chemicals.value.find((item) => item.id === form.chemical_id) || null
 )
 
-const netWeight = computed(() => {
+// 入库量 = 带瓶毛重；皮重不参与库存
+const stockQuantity = computed(() => Number(form.gross_weight) || 0)
+
+// 参考净量：只有填了皮重才算，未填显示为空
+const referenceNetWeight = computed(() => {
+  if (form.tare_weight === null || form.tare_weight === undefined) return null
   const gross = Number(form.gross_weight) || 0
   const tare = Number(form.tare_weight) || 0
   return Math.max(gross - tare, 0)
@@ -294,16 +307,18 @@ async function fetchChemicals() {
 
 function validateWeight() {
   if (!form.gross_weight || form.gross_weight <= 0) {
-    ElMessage.warning('请输入大于 0 的毛重')
+    ElMessage.warning('请输入大于 0 的带瓶毛重')
     return false
   }
-  if (form.tare_weight < 0) {
-    ElMessage.warning('皮重不能为负数')
-    return false
-  }
-  if (form.gross_weight <= form.tare_weight) {
-    ElMessage.warning('毛重必须大于皮重')
-    return false
+  if (form.tare_weight !== null && form.tare_weight !== undefined) {
+    if (form.tare_weight < 0) {
+      ElMessage.warning('皮重不能为负数')
+      return false
+    }
+    if (form.gross_weight <= form.tare_weight) {
+      ElMessage.warning('毛重必须大于皮重')
+      return false
+    }
   }
   return true
 }
@@ -372,7 +387,7 @@ async function submitInbound() {
 function continueSame() {
   // 保留化学品，清空本次瓶号与重量，直接回到称重步骤
   form.gross_weight = 0
-  form.tare_weight = 0
+  form.tare_weight = null
   form.bottle_no = ''
   form.purpose = ''
   result.value = null
@@ -382,7 +397,7 @@ function continueSame() {
 function resetAll() {
   form.chemical_id = null
   form.gross_weight = 0
-  form.tare_weight = 0
+  form.tare_weight = null
   form.bottle_no = ''
   form.purpose = ''
   result.value = null

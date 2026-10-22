@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.models.chemical_bottle import BottleStatus
 from app.schemas.bottle import BottleOut
 from app.schemas.chemical import ChemicalCreate, ChemicalOut, ChemicalPage, ChemicalUpdate
+from app.schemas.stock import StockCheckOut, StockRecalcAllOut, StockRecalcOut
 from app.services import chemical_service, stock_service
 
 router = APIRouter()
@@ -57,6 +58,36 @@ def list_bottles(
     db: Session = Depends(get_db),
 ):
     return stock_service.list_bottles(db, chemical_id, bottle_status)
+
+
+@router.get(
+    "/{chemical_id}/stock-check",
+    response_model=StockCheckOut,
+    summary="库存对账：缓存库存 vs 按瓶汇总（带瓶质量）",
+    dependencies=[Depends(get_current_user)],
+)
+def stock_check(chemical_id: int, db: Session = Depends(get_db)):
+    return stock_service.get_stock_check(db, chemical_id)
+
+
+@router.post(
+    "/recalc-stock",
+    response_model=StockRecalcAllOut,
+    summary="按在库瓶重算全部品种库存（仅管理员）",
+    dependencies=[Depends(require_admin)],
+)
+def recalc_all_stocks(db: Session = Depends(get_db)):
+    return stock_service.recalc_all_stocks(db)
+
+
+@router.post(
+    "/{chemical_id}/recalc-stock",
+    response_model=StockRecalcOut,
+    summary="按在库瓶重算单个品种库存（仅管理员）",
+    dependencies=[Depends(require_admin)],
+)
+def recalc_stock(chemical_id: int, db: Session = Depends(get_db)):
+    return stock_service.recalc_stock(db, chemical_id)
 
 
 @router.post(

@@ -33,7 +33,9 @@
       <template #header>
         <div class="card-header">
           <span>化学品台账</span>
-          <span class="header-tip">展开行可查看每个瓶的瓶号、皮重、当前毛重和剩余净量</span>
+          <span class="header-tip">
+            库存与瓶重量均为带瓶质量（含瓶）；展开行可查看瓶号、皮重、带瓶毛重和参考净量
+          </span>
         </div>
       </template>
 
@@ -50,6 +52,36 @@
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="bottle-panel">
+              <div v-if="stockCheckLoading[row.id]" class="bottle-loading">
+                <el-icon class="is-loading"><Loading /></el-icon>
+                正在核对库存…
+              </div>
+
+              <el-alert
+                v-else-if="stockCheckMap[row.id]"
+                class="stock-check"
+                :type="Math.abs(stockCheckMap[row.id].diff) < 0.0001 ? 'success' : 'warning'"
+                :closable="false"
+                show-icon
+              >
+                <template #title>
+                  <span>
+                    库存对账：缓存 {{ formatWeight(stockCheckMap[row.id].stock_cached) }}
+                    / 按瓶汇总 {{ formatWeight(stockCheckMap[row.id].stock_bottles) }}
+                    / 差异 {{ signedWeight(stockCheckMap[row.id].diff) }}
+                  </span>
+                  <el-button
+                    v-if="userStore.isAdmin && Math.abs(stockCheckMap[row.id].diff) >= 0.0001"
+                    link
+                    type="primary"
+                    :loading="recalcLoading[row.id]"
+                    @click="handleRecalc(row.id)"
+                  >
+                    按瓶重算
+                  </el-button>
+                </template>
+              </el-alert>
+
               <div v-if="bottleLoading[row.id]" class="bottle-loading">
                 <el-icon class="is-loading"><Loading /></el-icon>
                 正在加载瓶信息…
@@ -63,13 +95,13 @@
                   border
                 >
                   <el-table-column prop="bottle_no" label="瓶号" min-width="150" />
-                  <el-table-column label="皮重" width="100" align="right">
+                  <el-table-column label="皮重（参考）" width="110" align="right">
                     <template #default="{ row: bottle }">{{ formatWeight(bottle.tare_weight) }}</template>
                   </el-table-column>
-                  <el-table-column label="当前毛重" width="110" align="right">
+                  <el-table-column label="当前毛重（带瓶）" width="140" align="right">
                     <template #default="{ row: bottle }">{{ formatWeight(bottle.current_weight) }}</template>
                   </el-table-column>
-                  <el-table-column label="剩余净量" width="110" align="right">
+                  <el-table-column label="参考净量" width="110" align="right">
                     <template #default="{ row: bottle }">{{ formatWeight(bottle.net_weight) }}</template>
                   </el-table-column>
                   <el-table-column label="状态" width="100" align="center">
@@ -103,10 +135,10 @@
             {{ row.specification || '-' }} / {{ row.purity || '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="总库存" width="110" align="right">
+        <el-table-column label="库存（带瓶）" width="120" align="right">
           <template #default="{ row }">{{ formatWeight(row.stock) }}</template>
         </el-table-column>
-        <el-table-column label="最低库存" width="110" align="right">
+        <el-table-column label="最低库存（带瓶）" width="140" align="right">
           <template #default="{ row }">{{ formatWeight(row.min_stock) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="100" align="center">
@@ -140,8 +172,9 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Loading, Refresh, Search } from '@element-plus/icons-vue'
-import { getChemicals } from '@/api/chemical'
+import { getChemicals, getStockCheck, recalcStock } from '@/api/chemical'
 import { getCategories } from '@/api/category'
 import { getChemicalBottles } from '@/api/bottle'
 import { useUserStore } from '@/store/user'
@@ -157,6 +190,9 @@ const categories = ref([])
 
 const bottleMap = reactive({})
 const bottleLoading = reactive({})
+const stockCheckMap = reactive({})
+const stockCheckLoading = reactive({})
+const recalcLoading = reactive({})
 
 const bottleStatusLabel = {
   in_stock: '在库',
@@ -214,10 +250,42 @@ async function loadBottles(chemicalId) {
   }
 }
 
+async function loadStockCheck(chemicalId) {
+  stockCheckLoading[chemicalId] = true
+  try {
+    stockCheckMap[chemicalId] = await getStockCheck(chemicalId)
+  } catch {
+    // request.js 已提示
+  } finally {
+    stockCheckLoading[chemicalId] = false
+  }
+}
+
 function handleExpand(row, expandedRows) {
   if (expandedRows.includes(row)) {
     loadBottles(row.id)
+    loadStockCheck(row.id)
   }
+}
+
+async function handleRecalc(chemicalId) {
+  if (recalcLoading[chemicalId]) return
+  recalcLoading[chemicalId] = true
+  try {
+    const data = await recalcStock(chemicalId)
+    ElMessage.success(`库存已按瓶重算，差异 ${signedWeight(data.diff)}`)
+    await fetchList()
+    await Promise.all([loadBottles(chemicalId), loadStockCheck(chemicalId)])
+  } catch {
+    // request.js 已提示
+  } finally {
+    recalcLoading[chemicalId] = false
+  }
+}
+
+function signedWeight(value) {
+  const num = Number(value) || 0
+  return `${num > 0 ? '+' : ''}${formatWeight(num)}`
 }
 
 function handleSearch() {
@@ -287,6 +355,10 @@ onMounted(() => {
   color: #909399;
   font-size: 13px;
   padding: 12px 0;
+}
+
+.stock-check {
+  margin-bottom: 10px;
 }
 
 .pagination {

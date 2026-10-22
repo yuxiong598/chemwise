@@ -20,7 +20,8 @@
 - 业务接口前缀 `/api/v1`，新路由在 `app/api/v1/endpoints/` 下编写并在 `app/api/v1/router.py` 注册
 - 新模型需在 `app/models/__init__.py` 中导入，`create_all` 才能建表
 - DeepSeek 密钥只放 `backend/.env`（`DEEPSEEK_API_KEY`，模型 `deepseek-flash`）；识别结果必须前端人工确认后才能入库
-- 库存按**瓶**管理：`chemical_bottle` 用瓶身企业条码标识，重量统一 g，出库量 = 取用前毛重 − 取用后毛重；`weight_record` 已取消，不要再建
+- 库存按**瓶**管理：`chemical_bottle` 用瓶身企业条码标识（一物一码、空瓶不复用），**库存按带瓶毛重（含瓶）**，出库量 = 取用前后毛重差；皮重只作参考净量；`weight_record` 已取消，不要再建
+- 出库必须记录 `loss_weight` / `residual_weight` 并参与库存计算；库存异常用 `/chemicals/{id}/recalc-stock` 重算
 - 版本控制用 git，每完成一步提交一次；`backend/.env` 禁止入库
 
 ## 环境要点
@@ -42,6 +43,10 @@ cd backend && ../.venv/Scripts/python.exe -m uvicorn app.main:app --reload
 cd backend && ../.venv/Scripts/python.exe -m app.utils.init_db
 # 种子数据：5 个分类 + 6 个品种（幂等，可重复执行）
 cd backend && ../.venv/Scripts/python.exe -m app.utils.seed_data
+# P0 迁移（加 loss/residual 列并重算带瓶库存，幂等）
+cd backend && ../.venv/Scripts/python.exe -m app.utils.migrate_p0
+# 按在库瓶重算库存
+cd backend && ../.venv/Scripts/python.exe -m app.utils.recalc_stock
 # 前端
 cd frontend && npm run dev
 # 版本控制

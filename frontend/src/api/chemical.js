@@ -27,3 +27,18 @@ export function updateChemical(id, data) {
 export function deleteChemical(id) {
   return request.delete(`/chemicals/${id}`)
 }
+
+/** 库存对账：缓存库存 vs 按瓶汇总 */
+export function getStockCheck(id) {
+  return request.get(`/chemicals/${id}/stock-check`)
+}
+
+/** 按在库瓶重算单个品种库存（admin） */
+export function recalcStock(id) {
+  return request.post(`/chemicals/${id}/recalc-stock`)
+}
+
+/** 按在库瓶重算全部品种库存（admin） */
+export function recalcAllStocks() {
+  return request.post('/chemicals/recalc-stock')
+}

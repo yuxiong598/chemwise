@@ -63,10 +63,10 @@
             {{ row.specification || '-' }} / {{ row.purity || '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="库存" width="100" align="right">
+        <el-table-column label="库存（带瓶）" width="120" align="right">
           <template #default="{ row }">{{ formatWeight(row.stock) }}</template>
         </el-table-column>
-        <el-table-column label="最低库存" width="100" align="right">
+        <el-table-column label="最低库存（带瓶）" width="140" align="right">
           <template #default="{ row }">{{ formatWeight(row.min_stock) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">

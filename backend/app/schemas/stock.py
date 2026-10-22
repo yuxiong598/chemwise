@@ -11,20 +11,20 @@ from app.schemas.bottle import BottleOut
 
 
 class StockInRequest(BaseModel):
-    """入库请求：称毛重、扫瓶号，净量由后端计算"""
+    """入库请求：称带瓶毛重、扫瓶号；库存按带瓶质量记录"""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     chemical_id: int = Field(gt=0, description="化学品 ID")
     bottle_no: str = Field(min_length=1, max_length=50, description="瓶身企业内码")
     gross_weight: Decimal = Field(
-        gt=0, max_digits=10, decimal_places=4, description="本次称重毛重(g)"
+        gt=0, max_digits=10, decimal_places=4, description="本次称重带瓶毛重(g)"
     )
     tare_weight: Decimal | None = Field(
         default=None,
         ge=0,
         max_digits=10,
         decimal_places=4,
-        description="皮重(g)；新瓶不传按 0，复用旧瓶不传沿用原皮重",
+        description="皮重(g)，选填；只用于参考净量和判断用完，不参与库存扣减",
     )
     purpose: str | None = Field(default=None, max_length=255, description="备注")
 
@@ -41,6 +41,8 @@ class StockRecordOut(BaseModel):
     id: int
     type: StockRecordType
     quantity: float
+    loss_weight: float
+    residual_weight: float
     weight_before: float | None
     weight_after: float | None
     before_stock: float
@@ -73,15 +75,15 @@ class StockRecordPage(BaseModel):
 
 
 class StockOutRequest(BaseModel):
-    """出库请求：前后各称一次，用量由后端按差值计算"""
+    """出库请求：前后各称一次，用量由后端按带瓶差值计算"""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     bottle_no: str = Field(min_length=1, max_length=50, description="瓶身企业内码")
     weight_before: Decimal = Field(
-        gt=0, max_digits=10, decimal_places=4, description="出库前毛重(g)"
+        gt=0, max_digits=10, decimal_places=4, description="出库前带瓶毛重(g)"
     )
     weight_after: Decimal = Field(
-        ge=0, max_digits=10, decimal_places=4, description="出库后毛重(g)"
+        ge=0, max_digits=10, decimal_places=4, description="出库后带瓶毛重(g)"
     )
     purpose: str | None = Field(default=None, max_length=255, description="用途")
 
@@ -100,3 +102,28 @@ class StockOutResponse(BaseModel):
     chemical_stock: float
     # 出库前重量与瓶记录偏差超过容差时给出提示；不拦截，前端可让用户确认
     weight_warning: str | None = None
+
+
+class StockCheckOut(BaseModel):
+    """库存对账：缓存库存 vs 按瓶汇总（均为带瓶质量）"""
+    chemical_id: int
+    chinese_name: str
+    stock_cached: float
+    stock_bottles: float
+    # 差异 = 按瓶汇总 - 缓存库存；正数表示缓存偏小
+    diff: float
+
+
+class StockRecalcOut(BaseModel):
+    """单个品种重算库存的结果"""
+    chemical_id: int
+    chinese_name: str
+    old_stock: float
+    new_stock: float
+    diff: float
+
+
+class StockRecalcAllOut(BaseModel):
+    """全量重算结果"""
+    items: list[StockRecalcOut]
+    changed: int
