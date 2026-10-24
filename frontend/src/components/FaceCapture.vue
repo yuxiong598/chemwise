@@ -9,7 +9,7 @@
       <el-button v-if="active || starting" @click="close">关闭摄像头</el-button>
     </div>
     <el-alert v-if="error" type="warning" :title="error" :closable="false" />
-    <p class="tip">当前版本不含活体检测，需本人到场操作；摄像头请通过 localhost 或 HTTPS 使用。</p>
+    <p v-if="mode !== 'login'" class="tip">当前版本不含活体检测，需本人到场操作；摄像头请通过 localhost 或 HTTPS 使用。</p>
   </div>
 </template>
 

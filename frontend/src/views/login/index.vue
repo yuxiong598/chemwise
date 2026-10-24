@@ -97,34 +97,63 @@ async function handleLogin() {
 
 <style scoped>
 .login-page {
-  height: 100%;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 48px clamp(24px, 12vw, 180px);
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #1f4e79 0%, #2d8cf0 100%);
+  justify-content: flex-start;
+  background: #dedee2 url('@/assets/login-background.jpg') center / cover no-repeat;
 }
 
 .login-card {
-  width: 400px;
-  padding: 10px 20px;
-  border-radius: 8px;
+  width: 440px;
+  max-width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 18px 60px rgba(38, 45, 59, 0.13);
 }
 
+.login-card :deep(.el-card__body) { padding: 36px 32px; }
+
 .title {
-  margin: 10px 0 4px;
+  margin: 0 0 10px;
   text-align: center;
-  color: #303133;
+  color: #263244;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .subtitle {
-  margin: 0 0 24px;
+  margin: 0 0 28px;
   text-align: center;
-  color: #909399;
+  color: #7c8797;
   font-size: 14px;
 }
 
 .login-btn {
   width: 100%;
+  height: 46px;
+  border-radius: 10px;
+  font-size: 16px;
 }
-.login-modes { margin-bottom: 20px; }
+.login-modes { display: flex; width: 100%; margin-bottom: 28px; }
+.login-modes :deep(.el-radio-button) { flex: 1; }
+.login-modes :deep(.el-radio-button__inner) { display: block; padding: 12px 8px; }
+.login-card :deep(.el-input__wrapper) { min-height: 44px; box-sizing: border-box; border-radius: 10px; }
+.login-card :deep(.el-form-item:last-child) { margin-bottom: 0; }
+.login-card :deep(.face-capture > p) { font-size: 13px; line-height: 1.7; color: #657184; }
+.login-card :deep(.face-capture .actions) { flex-wrap: wrap; }
+
+@media (max-width: 768px) {
+  .login-page { justify-content: center; padding: 24px; background-position: 68% center; }
+}
+
+@media (max-width: 480px) {
+  .login-card :deep(.el-card__body) { padding: 28px 20px; }
+  .title { font-size: 22px; }
+}
 </style>
