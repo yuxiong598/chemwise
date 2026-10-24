@@ -439,6 +439,7 @@ def list_records(
     record_type: StockRecordType | None = None,
     chemical_id: int | None = None,
     operator_id: int | None = None,
+    operator_keyword: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -453,6 +454,7 @@ def list_records(
         record_type=record_type,
         chemical_id=chemical_id,
         operator_id=operator_id,
+        operator_keyword=operator_keyword.strip() if operator_keyword else None,
         start_date=start_date,
         end_date=end_date,
         keyword=keyword.strip() if keyword else None,
@@ -471,6 +473,7 @@ def export_records(
     record_type: StockRecordType | None = None,
     chemical_id: int | None = None,
     operator_id: int | None = None,
+    operator_keyword: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -479,6 +482,7 @@ def export_records(
     """按筛选条件或明确 ID 导出 xlsx，返回 (文件内容, 文件名)。"""
     _validate_date_range(start_date, end_date)
     keyword = keyword.strip() if keyword else None
+    operator_keyword = operator_keyword.strip() if operator_keyword else None
     if record_ids is not None and not record_ids:
         raise _bad_request("请至少选择一条日志")
 
@@ -487,6 +491,7 @@ def export_records(
         record_type=record_type,
         chemical_id=chemical_id,
         operator_id=operator_id,
+        operator_keyword=operator_keyword,
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
@@ -519,6 +524,10 @@ def export_records(
         filter_parts.append("类型：" + ("入库" if record_type == StockRecordType.IN else "出库"))
     if chemical_id is not None:
         filter_parts.append(f"化学品ID：{chemical_id}")
+    if operator_id is not None:
+        filter_parts.append(f"操作人ID：{operator_id}")
+    if operator_keyword:
+        filter_parts.append(f"操作人：{operator_keyword}")
     if start_date is not None:
         filter_parts.append(f"开始日期：{start_date}")
     if end_date is not None:

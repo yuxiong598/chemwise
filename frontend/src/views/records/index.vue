@@ -26,6 +26,17 @@
           </el-select>
         </el-form-item>
 
+        <el-form-item label="操作人">
+          <el-input
+            v-model.trim="query.operator_keyword"
+            placeholder="姓名 / 账号 / 学号工号"
+            clearable
+            maxlength="50"
+            style="width: 210px"
+            @keyup.enter="handleSearch"
+          />
+        </el-form-item>
+
         <el-form-item label="日期">
           <el-date-picker
             v-model="dateRange"
@@ -173,6 +184,7 @@ function clearSelection() {
 const query = reactive({
   type: '',
   chemical_id: null,
+  operator_keyword: '',
   keyword: ''
 })
 
@@ -186,6 +198,7 @@ function buildParams() {
   const params = {}
   if (query.type) params.type = query.type
   if (query.chemical_id) params.chemical_id = query.chemical_id
+  if (query.operator_keyword) params.operator_keyword = query.operator_keyword
   if (query.keyword) params.keyword = query.keyword
   if (dateRange.value?.length === 2) {
     params.start_date = dateRange.value[0]
@@ -233,6 +246,7 @@ function handleReset() {
   clearSelection()
   query.type = ''
   query.chemical_id = null
+  query.operator_keyword = ''
   query.keyword = ''
   dateRange.value = []
   page.value = 1

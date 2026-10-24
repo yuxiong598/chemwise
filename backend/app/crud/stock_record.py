@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.chemical import Chemical
 from app.models.chemical_bottle import ChemicalBottle
 from app.models.stock_record import StockRecord, StockRecordType
+from app.models.user import User
 
 
 def create_record(db: Session, data: dict) -> StockRecord:
@@ -24,6 +25,7 @@ def _build_query(
     record_type: StockRecordType | None = None,
     chemical_id: int | None = None,
     operator_id: int | None = None,
+    operator_keyword: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -38,6 +40,11 @@ def _build_query(
         conditions.append(StockRecord.chemical_id == chemical_id)
     if operator_id is not None:
         conditions.append(StockRecord.operator_id == operator_id)
+    if operator_keyword:
+        # 不限制账号状态，禁用人员的历史日志仍应能检索；通配符按字面匹配。
+        stmt = stmt.join(User, User.id == StockRecord.operator_id)
+        conditions.append(or_(*(column.contains(operator_keyword, autoescape=True) for column in
+                               (User.real_name, User.username, User.user_no))))
 
     # 日期按自然日计算：start 当天 00:00，end 次日 00:00（不含）
     if start_date is not None:
@@ -86,6 +93,7 @@ def list_records(
     record_type: StockRecordType | None = None,
     chemical_id: int | None = None,
     operator_id: int | None = None,
+    operator_keyword: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -95,6 +103,7 @@ def list_records(
         record_type=record_type,
         chemical_id=chemical_id,
         operator_id=operator_id,
+        operator_keyword=operator_keyword,
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
@@ -116,6 +125,7 @@ def list_all_records(
     record_type: StockRecordType | None = None,
     chemical_id: int | None = None,
     operator_id: int | None = None,
+    operator_keyword: str | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
@@ -126,6 +136,7 @@ def list_all_records(
         record_type=record_type,
         chemical_id=chemical_id,
         operator_id=operator_id,
+        operator_keyword=operator_keyword,
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,

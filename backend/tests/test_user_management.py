@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import urlencode
 
 import uvicorn
 from openpyxl import load_workbook
@@ -156,6 +157,26 @@ class UserManagementTest(unittest.TestCase):
         records = self.call('GET', '/stock/records', token=token)
         self.assertEqual(records['total'], 2)
         self.assertTrue(any(r['operator_id'] == sid for r in records['items']))
+        # 操作人筛选不依赖管理员用户列表，禁用账号的历史记录仍可检索。
+        self.call('PUT', f'/users/{sid}', {**profile, 'real_name': '学生乙', 'user_no': '20261234'}, token)
+        for term in ('学生', 'student_a', '20261234', '  学生乙  '):
+            with self.subTest(operator=term):
+                result = self.call('GET', '/stock/records?' + urlencode({'operator_keyword': term}), token=teacher_token)
+                self.assertEqual(result['total'], 1)
+                self.assertEqual(result['items'][0]['operator_id'], sid)
+        for term in ('不存在的人', '%'):
+            result = self.call('GET', '/stock/records?' + urlencode({'operator_keyword': term}), token=token)
+            self.assertEqual(result['total'], 0)
+        self.assertEqual(self.call('GET', '/stock/records?operator_keyword=%20%20', token=token)['total'], 2)
+        criteria = {'operator_keyword': '学生乙', 'type': 'out', 'chemical_id': chemical['id'], 'keyword': 'test-bottle', 'size': 1}
+        self.assertEqual(self.call('GET', '/stock/records?' + urlencode(criteria), token=token)['total'], 1)
+        self.assertEqual(self.call('GET', '/stock/records?' + urlencode({**criteria, 'type': 'in'}), token=token)['total'], 0)
+        self.call('GET', '/stock/records?' + urlencode({'operator_keyword': 'a' * 51}), token=token, expected=422)
+        operator_export = self.call('GET', '/stock/records/export?' + urlencode({'operator_keyword': '学生乙'}), token=token, excel=True)
+        self.assertEqual(operator_export.max_row, 4)
+        self.assertEqual(operator_export.cell(4, 16).value, '学生乙')
+        self.assertIn('操作人：学生乙', operator_export.cell(2, 1).value)
+        self.call('GET', '/stock/records/export?' + urlencode({'operator_keyword': 'a' * 51}), token=token, expected=422)
         # Excel 按勾选 ID 查询，实际解包文件核对数量和字段，防止误导出全量。
         out_id = outbound['record']['id']
         selected = self.call('POST', '/stock/records/export', {'record_ids': [out_id]}, token, excel=True)
