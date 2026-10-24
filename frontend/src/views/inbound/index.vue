@@ -3,7 +3,7 @@
     <template #header>
       <div class="card-header">
         <span>化学品入库</span>
-        <span class="header-tip">仅管理员可入库；OCR 与天平接入前先使用人工输入</span>
+        <span class="header-tip">仅管理员可入库；支持标签识别，天平接入前人工称重</span>
       </div>
     </template>
 
@@ -24,14 +24,7 @@
 
     <!-- 步骤 1：识别化学品（OCR 占位 + 人工选择） -->
     <div v-else-if="currentStep === 1" class="step-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="OCR 识别待接入（DeepSeek-flash）"
-        description="接入后上传标签图片会自动填充化学品信息，并需要人工核对。当前请手动选择化学品。"
-        class="step-alert"
-      />
+      <LabelRecognition ref="labelRef" allow-create @picked="acceptRecognized" @clear="form.chemical_id = null" />
 
       <el-form label-width="100px" class="step-form">
         <el-form-item label="化学品" required>
@@ -242,6 +235,7 @@ import { getChemicals } from '@/api/chemical'
 import { stockIn } from '@/api/stock'
 import { useUserStore } from '@/store/user'
 import { formatWeight } from '@/utils/format'
+import LabelRecognition from '@/components/LabelRecognition.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -253,6 +247,14 @@ const submitting = ref(false)
 const chemicals = ref([])
 const result = ref(null)
 const bottleInputRef = ref()
+const labelRef = ref()
+
+function acceptRecognized(chemical) {
+  const index = chemicals.value.findIndex((item) => item.id === chemical.id)
+  if (index < 0) chemicals.value.push(chemical)
+  else chemicals.value[index] = chemical
+  form.chemical_id = chemical.id
+}
 
 const form = reactive({
   chemical_id: null,
@@ -325,6 +327,10 @@ function validateWeight() {
 
 async function nextStep() {
   if (currentStep.value === 1) {
+    if (labelRef.value && !labelRef.value.canProceed()) {
+      ElMessage.warning('请先确认识别信息，或点击纯人工输入')
+      return
+    }
     if (!form.chemical_id) {
       ElMessage.warning('请先选择化学品')
       return

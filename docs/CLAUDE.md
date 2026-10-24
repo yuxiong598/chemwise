@@ -20,6 +20,7 @@
 - 业务接口前缀 `/api/v1`，新路由在 `app/api/v1/endpoints/` 下编写并在 `app/api/v1/router.py` 注册
 - 新模型需在 `app/models/__init__.py` 中导入，`create_all` 才能建表
 - DeepSeek 密钥只放 `backend/.env`（`DEEPSEEK_API_KEY`，模型 `deepseek-flash`）；识别结果必须前端人工确认后才能入库
+- 标签识别只提取名称；CAS 是待人工核对的建议，规格/纯度人工填写且可空。`ocr_record` 保存原始/解析/确认结果；固定线程 + 数据库等待队列仅支持单 Uvicorn 进程，不增加 `--workers`。使用说明见 `docs/标签识别使用说明.md`。
 - 库存按**瓶**管理：`chemical_bottle` 用瓶身企业条码标识（一物一码、空瓶不复用），**库存按带瓶毛重（含瓶）**，出库量 = 取用前后毛重差；皮重只作参考净量；`weight_record` 已取消，不要再建
 - 出库必须记录 `loss_weight` / `residual_weight` 并参与库存计算；库存异常用 `/chemicals/{id}/recalc-stock` 重算
 - 版本控制用 git，每完成一步提交一次；`backend/.env` 禁止入库

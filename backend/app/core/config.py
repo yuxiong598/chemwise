@@ -3,6 +3,7 @@
 """
 from functools import lru_cache
 from pathlib import Path
+from pydantic import Field
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
@@ -37,9 +38,14 @@ class Settings(BaseSettings):
     # 跨域，逗号分隔的字符串
     CORS_ORIGINS: str = "http://localhost:5173"
 
-    # 百度 OCR（后续使用，仅后端保存）
-    BAIDU_OCR_API_KEY: str = ""
-    BAIDU_OCR_SECRET_KEY: str = ""
+    # 标签识别：密钥只保存在后端；本地排队限额按单进程计算。
+    DEEPSEEK_API_KEY: str = ""
+    DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
+    DEEPSEEK_MODEL: str = "deepseek-flash"
+    OCR_CONCURRENCY: int = Field(default=5, ge=1, le=20)
+    OCR_QUEUE_SIZE: int = Field(default=20, ge=1, le=100)
+    OCR_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
+    OCR_QUEUE_WAIT_SECONDS: int = Field(default=180, ge=10, le=600)
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

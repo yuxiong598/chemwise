@@ -6,3 +6,4 @@ from app.models.chemical_category import ChemicalCategory  # noqa: F401
 from app.models.chemical import Chemical  # noqa: F401
 from app.models.chemical_bottle import BottleStatus, ChemicalBottle  # noqa: F401
 from app.models.stock_record import StockRecord, StockRecordType  # noqa: F401
+from app.models.ocr_record import OcrRecord  # noqa: F401

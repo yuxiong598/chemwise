@@ -26,14 +26,7 @@
 
     <!-- 步骤 1：识别化学品 -->
     <div v-else-if="currentStep === 1" class="step-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="OCR 识别待接入（DeepSeek-flash）"
-        description="接入后上传标签图片会自动填充化学品信息，并需要人工核对。当前请手动选择化学品。"
-        class="step-alert"
-      />
+      <LabelRecognition ref="labelRef" @picked="acceptRecognized" @clear="clearRecognized" />
 
       <el-form label-width="100px" class="step-form">
         <el-form-item label="化学品" required>
@@ -304,6 +297,7 @@ import { getBottle, getChemicalBottles } from '@/api/bottle'
 import { stockOut } from '@/api/stock'
 import { useUserStore } from '@/store/user'
 import { formatDateTime, formatWeight } from '@/utils/format'
+import LabelRecognition from '@/components/LabelRecognition.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -317,6 +311,16 @@ const bottles = ref([])
 const bottlesLoading = ref(false)
 const selectedBottle = ref(null)
 const result = ref(null)
+const labelRef = ref()
+
+function clearRecognized() { form.chemical_id = null; handleChemicalChange() }
+function acceptRecognized(chemical) {
+  const index = chemicals.value.findIndex((item) => item.id === chemical.id)
+  if (index < 0) chemicals.value.push(chemical)
+  else chemicals.value[index] = chemical
+  form.chemical_id = chemical.id
+  handleChemicalChange()
+}
 
 const bottleStatusLabel = {
   in_stock: '在库',
@@ -437,6 +441,10 @@ async function locateBottle() {
 
 async function nextStep() {
   if (currentStep.value === 1) {
+    if (labelRef.value && !labelRef.value.canProceed()) {
+      ElMessage.warning('请先确认识别信息，或点击纯人工输入')
+      return
+    }
     if (!form.chemical_id) {
       ElMessage.warning('请先选择化学品')
       return

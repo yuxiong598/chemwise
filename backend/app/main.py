@@ -13,13 +13,18 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import get_db
 from app.utils.init_db import init_db
+from app.services.ocr_queue import ocr_queue
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # FastAPI 的 lifespan 规定必须写成 async；这里只在启动时同步执行一次建表和初始化管理员
     init_db()
-    yield
+    ocr_queue.start()
+    try:
+        yield
+    finally:
+        ocr_queue.stop()
 
 
 app = FastAPI(

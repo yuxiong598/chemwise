@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     chemicals,
     stock,
     users,
+    ocr,
 )
 
 api_router = APIRouter()
@@ -20,3 +21,4 @@ api_router.include_router(chemical_categories.router, prefix="/categories", tags
 api_router.include_router(chemicals.router, prefix="/chemicals", tags=["化学品"])
 api_router.include_router(bottles.router, prefix="/bottles", tags=["试剂瓶"])
 api_router.include_router(stock.router, prefix="/stock", tags=["出入库"])
+api_router.include_router(ocr.router, prefix="/ocr", tags=["标签识别"])
