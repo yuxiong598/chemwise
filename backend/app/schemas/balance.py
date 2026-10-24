@@ -18,3 +18,8 @@ class BalanceConnect(BaseModel):
 
 class BalanceSession(BaseModel):
     connection_id: UUID
+
+
+class BalanceSettings(BalanceConnect):
+    port: str = Field(default="COM3", min_length=1, max_length=80)
+    enabled: bool = True

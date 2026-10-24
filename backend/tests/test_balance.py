@@ -5,7 +5,9 @@ import queue
 import socket
 import threading
 import time
+import tempfile
 import unittest
+from pathlib import Path
 from decimal import Decimal
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -16,7 +18,9 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from app.api.deps import get_current_user
 from app.api.v1.endpoints import balance as balance_api
-from app.schemas.balance import BalanceConnect
+from app.schemas.balance import BalanceConnect, BalanceSettings
+from app.models.user import UserRole
+from app.services.balance_settings import BalanceSettingsStore
 from app.services.balance_protocol import parse_weight
 from app.services.balance_service import BalanceService
 
@@ -162,6 +166,9 @@ class BalanceApiTest(unittest.TestCase):
         device = FakeSerial()
         service = BalanceService(lambda _config: device, lambda: [{'port': 'COM3'}])
         self.addCleanup(service.stop)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        store = BalanceSettingsStore(Path(directory.name) / 'balance.json')
         app = FastAPI()
         app.include_router(balance_api.router, prefix='/api/v1/balance')
         # 与现有接口测试一致，使用本地 HTTP，避免引入额外测试依赖。
@@ -187,8 +194,8 @@ class BalanceApiTest(unittest.TestCase):
             with response:
                 data = codec.loads(response.read())
                 return SimpleNamespace(status_code=response.code, json=lambda: data)
-        client = SimpleNamespace(get=lambda path, **kwargs: call('GET', path, **kwargs), post=lambda path, **kwargs: call('POST', path, **kwargs))
-        with patch.object(balance_api, 'balance_service', service), patch.object(balance_api, 'list_ports', service.ports):
+        client = SimpleNamespace(get=lambda path, **kwargs: call('GET', path, **kwargs), post=lambda path, **kwargs: call('POST', path, **kwargs), put=lambda path, **kwargs: call('PUT', path, **kwargs))
+        with patch.object(balance_api, 'balance_service', service), patch.object(balance_api, 'list_ports', service.ports), patch.object(balance_api, 'balance_settings', store):
             thread.start()
             for _ in range(100):
                 if server.started:
@@ -197,21 +204,54 @@ class BalanceApiTest(unittest.TestCase):
             self.assertTrue(server.started)
             root = '/api/v1/balance'
             self.assertEqual(client.get(root + '/ports').status_code, 401)
-            actor = SimpleNamespace(id=1)
+            self.assertEqual(client.get(root + '/settings').status_code, 401)
+            actor = SimpleNamespace(id=1, role=UserRole.ADMIN)
             app.dependency_overrides[get_current_user] = lambda: actor
             self.assertEqual(client.get(root + '/ports').json(), [{'port': 'COM3'}])
-            self.assertEqual(client.post(root + '/connect', json={'port': 'COM3', 'baudrate': 12345}).status_code, 422)
-            self.assertEqual(client.post(root + '/connect', json={'port': 'COM99'}).status_code, 400)
-            response = client.post(root + '/connect', json={'port': 'COM3'})
+            config = client.get(root + '/settings').json()
+            self.assertEqual((config['port'], config['baudrate']), ('COM3', 9600))
+            self.assertEqual(client.put(root + '/settings', json={**config, 'baudrate': 12345}).status_code, 422)
+            self.assertEqual(client.put(root + '/settings', json={**config, 'port': 'COM99'}).status_code, 200)
+            self.assertEqual(client.post(root + '/connect').status_code, 400)
+            self.assertEqual(client.put(root + '/settings', json=config).status_code, 200)
+            self.assertEqual(BalanceSettingsStore(store.path).get().port, 'COM3')
+            # 调用者不能用业务请求覆盖管理员的系统串口配置。
+            response = client.post(root + '/connect', json={'port': 'COM99', 'baudrate': 4800})
             self.assertEqual(response.status_code, 200)
             session_id = response.json()['connection_id']
             self.assertTrue(client.get(root + '/reading', params={'connection_id': session_id}).json()['connected'])
             actor.id = 2
+            actor.role = UserRole.STUDENT
+            self.assertEqual(client.get(root + '/settings').json()['port'], 'COM3')
+            self.assertEqual(client.put(root + '/settings', json={**config, 'port': 'COM99'}).status_code, 403)
             self.assertEqual(client.get(root + '/reading', params={'connection_id': session_id}).status_code, 409)
             self.assertEqual(client.post(root + '/disconnect', json={'connection_id': session_id}).status_code, 403)
             actor.id = 1
+            actor.role = UserRole.ADMIN
             self.assertEqual(client.post(root + '/disconnect', json={'connection_id': session_id}).status_code, 200)
             self.assertFalse(client.get(root + '/reading', params={'connection_id': session_id}).json()['connected'])
+            self.assertEqual(client.put(root + '/settings', json={**config, 'enabled': False}).status_code, 200)
+            self.assertEqual(client.post(root + '/connect').status_code, 409)
+
+
+class BalanceSettingsTest(unittest.TestCase):
+    def test_restart_corrupt_file_and_failed_write_preserve_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'balance.json'
+            store = BalanceSettingsStore(path)
+            self.assertEqual(store.get().baudrate, 9600)
+            store.save(BalanceSettings(port='COM8', baudrate=4800))
+            self.assertEqual(BalanceSettingsStore(path).get().port, 'COM8')
+            with patch.object(Path, 'replace', side_effect=OSError('disk unavailable')):
+                with self.assertRaises(HTTPException):
+                    store.save(BalanceSettings(port='COM9'))
+            self.assertEqual(store.get().port, 'COM8')
+            self.assertFalse(path.with_suffix('.json.tmp').exists())
+            path.write_text('{invalid', encoding='utf-8')
+            with self.assertRaises(HTTPException):
+                store.get()
+            store.save(BalanceSettings())
+            self.assertEqual(store.get().port, 'COM3')
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows 专用兼容补丁')

@@ -57,6 +57,12 @@ const routes = [
         meta: { title: '系统管理', icon: 'Setting', adminOnly: true },
         children: [
           {
+            path: 'balance',
+            name: 'BalanceSettings',
+            component: () => import('@/views/balance/index.vue'),
+            meta: { title: '天平设置', icon: 'Setting', adminOnly: true }
+          },
+          {
             path: 'users',
             name: 'UserList',
             component: () => import('@/views/user/index.vue'),

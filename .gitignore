@@ -18,3 +18,6 @@ dist/
 
 # 上传文件
 uploads/
+
+# 本机天平系统配置（由管理页面保存）
+/backend/data/balance_settings.json*
