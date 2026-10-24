@@ -1,0 +1,111 @@
+name: chem-manage
+
+services:
+  db:
+    image: mysql:${MYSQL_IMAGE_TAG:-26.10}
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-chem_manage}
+      MYSQL_USER: ${DB_USER:-chem_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请先生成 deploy/.env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先生成 deploy/.env}
+      TZ: Asia/Shanghai
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -D\"$$MYSQL_DATABASE\" -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    networks: [private]
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-chem_app}
+      DB_PASSWORD: ${DB_PASSWORD:?请先生成 deploy/.env}
+      DB_NAME: ${DB_NAME:-chem_manage}
+      DEBUG: "false"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?请先生成 deploy/.env}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-120}
+      INIT_ADMIN_USERNAME: ${INIT_ADMIN_USERNAME:-admin}
+      INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:?请先生成 deploy/.env}
+      CORS_ORIGINS: https://${DOMAIN:?请填写域名}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      OCR_CONCURRENCY: ${OCR_CONCURRENCY:-5}
+      OCR_QUEUE_SIZE: ${OCR_QUEUE_SIZE:-20}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-45}
+      OCR_QUEUE_WAIT_SECONDS: ${OCR_QUEUE_WAIT_SECONDS:-180}
+      FACE_COSINE_THRESHOLD: ${FACE_COSINE_THRESHOLD:-0.5}
+      FACE_LOGIN_MARGIN: ${FACE_LOGIN_MARGIN:-0.08}
+      BALANCE_TRANSPORT: agent
+      BALANCE_AGENT_TOKEN: ${BALANCE_AGENT_TOKEN:?请先生成 deploy/.env}
+      TZ: Asia/Shanghai
+    volumes:
+      - uploads:/app/uploads
+      - app_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)); assert d['database']=='ok'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [private]
+    logging: *logging
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?请填写域名}
+      NGINX_ENVSUBST_FILTER: ^DOMAIN$$
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${NGINX_TEMPLATE:-./deploy/nginx/http.conf.template}:/etc/nginx/templates/default.conf.template:ro
+      - letsencrypt:/etc/letsencrypt:ro
+      - acme_webroot:/var/www/certbot:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [private]
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot:latest
+    profiles: [tools]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - acme_webroot:/var/www/certbot
+    networks: [private]
+    logging: *logging
+
+networks:
+  private:
+
+volumes:
+  mysql_data:
+  uploads:
+  app_data:
+  letsencrypt:
+  acme_webroot:

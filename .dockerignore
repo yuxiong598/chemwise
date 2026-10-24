@@ -1,0 +1,17 @@
+.git
+.venv
+.idea
+**/node_modules
+**/dist
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/uploads
+**/data
+**/*.onnx
+**/*.part
+docs
+deploy/backups
+deploy/balance-agent.json
+.tmp-*

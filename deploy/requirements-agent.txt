@@ -1,0 +1,4 @@
+# 采集电脑只需这些依赖，不需要 MySQL、OpenCV 或人脸模型。
+fastapi==0.141.1
+pydantic==2.13.5
+pyserial==3.5

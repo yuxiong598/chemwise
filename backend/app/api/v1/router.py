@@ -13,6 +13,7 @@ from app.api.v1.endpoints import (
     ocr,
     balance,
     faces,
+    balance_agent,
 )
 
 api_router = APIRouter()
@@ -26,3 +27,4 @@ api_router.include_router(stock.router, prefix="/stock", tags=["出入库"])
 api_router.include_router(ocr.router, prefix="/ocr", tags=["标签识别"])
 api_router.include_router(balance.router, prefix="/balance", tags=["天平"])
 api_router.include_router(faces.router, prefix='/faces', tags=['人脸'])
+api_router.include_router(balance_agent.router, prefix='/balance-agent', tags=['天平采集端'])

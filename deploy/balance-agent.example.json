@@ -1,0 +1,4 @@
+{
+  "server_url": "https://chem.example.com",
+  "agent_token": "填写云服务器deploy/.env中的BALANCE_AGENT_TOKEN"
+}

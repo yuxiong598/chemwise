@@ -2,7 +2,7 @@
   <el-card shadow="never">
     <template #header>天平设置</template>
     <el-alert type="info" title="设置一次，出入库时自动称重" :closable="false" show-icon
-      description="参数对所有账号共用，保存在后端电脑，重启后仍保留。USB 线需接在运行后端的电脑上。保存后从下一次称重连接生效。" />
+      description="参数对所有账号共用，保存后从下次称重连接生效。本地部署时 USB 线接后端电脑；云端部署时接运行天平采集程序的电脑。" />
     <el-form :disabled="loading || saving" label-width="150px" class="settings" @submit.prevent>
       <el-form-item label="自动称重"><el-switch v-model="config.enabled" /><span class="tip">开启后，进入称重步骤自动连接；关闭时使用人工输入</span></el-form-item>
       <el-form-item label="串口" required>

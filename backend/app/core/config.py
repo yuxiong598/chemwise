@@ -3,6 +3,7 @@
 """
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from pydantic import Field
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,10 @@ class Settings(BaseSettings):
     # SFace 余弦相似度门槛，需按真实摄像头样本校准。
     FACE_COSINE_THRESHOLD: float = Field(default=0.5, ge=0.363, le=0.95)
     FACE_LOGIN_MARGIN: float = Field(default=0.08, ge=0.01, le=0.3)
+
+    # 云端使用本地采集端主动上传，桌面开发仍直接读串口。
+    BALANCE_TRANSPORT: Literal['local', 'agent'] = 'local'
+    BALANCE_AGENT_TOKEN: str = ''
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew chemical management HTTPS certificate
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/chem-manage
+ExecStart=/bin/sh /opt/chem-manage/deploy/renew-cert.sh

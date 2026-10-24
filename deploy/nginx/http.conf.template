@@ -1,0 +1,15 @@
+# 首次签证书使用：只开放 ACME 校验，不在 HTTP 下开放登录或摄像头。
+server {
+    listen 80;
+    server_name ${DOMAIN};
+    server_tokens off;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / {
+        default_type text/plain;
+        return 503 "HTTPS is being configured. Please try again later.\n";
+    }
+}

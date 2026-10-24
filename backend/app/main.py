@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.utils.init_db import init_db
 from app.services.ocr_queue import ocr_queue
 from app.services.balance_service import balance_service
+from app.services.remote_balance import remote_balance_service
 
 
 @asynccontextmanager
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         balance_service.stop()
+        remote_balance_service.stop()
         ocr_queue.stop()
 
 

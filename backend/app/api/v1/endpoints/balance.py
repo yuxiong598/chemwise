@@ -4,13 +4,20 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.api.deps import get_current_user, require_admin
 from app.models.user import User
 from app.schemas.balance import BalanceConnect, BalanceSession, BalanceSettings
-from app.services.balance_service import balance_service, list_ports
+from app.core.config import settings as app_settings
+from app.services.balance_service import balance_service as local_balance_service
+from app.services.remote_balance import remote_balance_service
 from app.services.balance_settings import balance_settings
 
 router = APIRouter()
+balance_service = remote_balance_service if app_settings.BALANCE_TRANSPORT == 'agent' else local_balance_service
 
 
-@router.get("/ports", summary="列出后端电脑的串口", dependencies=[Depends(get_current_user)])
+def list_ports():
+    return balance_service.ports()
+
+
+@router.get("/ports", summary="列出天平所在电脑的串口", dependencies=[Depends(get_current_user)])
 def ports():
     return list_ports()
 

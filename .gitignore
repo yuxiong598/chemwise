@@ -24,3 +24,5 @@ uploads/
 /backend/face_models/*.onnx
 /backend/face_models/*.part
 /.tmp-face/
+/deploy/balance-agent.json
+/deploy/backups/
