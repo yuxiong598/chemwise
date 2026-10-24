@@ -125,14 +125,7 @@
 
     <!-- 步骤 3：出库前称重 -->
     <div v-else-if="currentStep === 3" class="step-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="天平尚未接入"
-        description="当前请人工输入出库前带瓶毛重；接入 RS232 天平后自动读取，人工输入保留为兜底。"
-        class="step-alert"
-      />
+      <BalanceReader ref="balanceRef" key="before" @weight="form.weight_before = $event" @automatic="automaticWeight = $event" />
 
       <el-form label-width="160px" class="step-form">
         <el-form-item label="瓶号">
@@ -144,9 +137,10 @@
         <el-form-item label="出库前毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.weight_before"
+            :disabled="automaticWeight"
             :min="0"
             :max="999999"
-            :precision="2"
+            :precision="4"
             :step="10"
             controls-position="right"
             style="width: 220px"
@@ -177,6 +171,7 @@
 
     <!-- 步骤 5：出库后称重 + 确认 -->
     <div v-else-if="currentStep === 5" class="step-body">
+      <BalanceReader ref="balanceRef" key="after" @weight="form.weight_after = $event" @automatic="automaticWeight = $event" />
       <el-alert
         type="info"
         :closable="false"
@@ -193,9 +188,10 @@
         <el-form-item label="出库后毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.weight_after"
+            :disabled="automaticWeight"
             :min="0"
             :max="999999"
-            :precision="2"
+            :precision="4"
             :step="10"
             controls-position="right"
             style="width: 220px"
@@ -296,12 +292,14 @@ import { getChemicals } from '@/api/chemical'
 import { getBottle, getChemicalBottles } from '@/api/bottle'
 import { stockOut } from '@/api/stock'
 import { useUserStore } from '@/store/user'
-import { formatDateTime, formatWeight } from '@/utils/format'
+import { formatDateTime, formatWeight as formatSharedWeight } from '@/utils/format'
 import LabelRecognition from '@/components/LabelRecognition.vue'
+import BalanceReader from '@/components/BalanceReader.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const formatWeight = (value) => formatSharedWeight(value, 4)
 
 const steps = ['人脸核验', 'OCR识别', '选择瓶', '出库前称重', '领用', '出库后称重', '完成']
 const currentStep = ref(0)
@@ -312,6 +310,8 @@ const bottlesLoading = ref(false)
 const selectedBottle = ref(null)
 const result = ref(null)
 const labelRef = ref()
+const balanceRef = ref()
+const automaticWeight = ref(false)
 
 function clearRecognized() { form.chemical_id = null; handleChemicalChange() }
 function acceptRecognized(chemical) {
@@ -410,7 +410,8 @@ function selectBottle(bottle) {
   if (!bottle) return
   selectedBottle.value = bottle
   form.bottle_no = bottle.bottle_no
-  form.weight_before = Number(bottle.current_weight)
+  // 实际称重必须来自天平或人工，不能把历史瓶重当作本次测量。
+  form.weight_before = 0
 }
 
 async function locateBottle() {
@@ -464,6 +465,7 @@ async function nextStep() {
   }
 
   if (currentStep.value === 3) {
+    if (balanceRef.value && !balanceRef.value.canProceed()) { ElMessage.warning('请等待新的稳定读数或锁定重量，也可切换手工输入'); return }
     if (!form.weight_before || form.weight_before <= 0) {
       ElMessage.warning('请输入大于 0 的出库前毛重')
       return
@@ -504,6 +506,7 @@ function validateAfterWeight() {
 
 async function submitOutbound() {
   if (submitting.value) return
+  if (balanceRef.value && !balanceRef.value.canProceed()) { ElMessage.warning('请先取得新的稳定出库后重量或切换手工输入'); return }
   if (!selectedBottle.value) {
     ElMessage.warning('请选择要出库的瓶')
     return

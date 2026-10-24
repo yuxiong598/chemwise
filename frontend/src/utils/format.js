@@ -13,11 +13,11 @@ export function formatDateTime(value) {
 
 /**
  * 重量展示：统一保留 2 位小数，单位 g
- * 数据库存 4 位小数，界面默认显示 2 位
+ * 数据库存 4 位小数，界面默认显示 2 位，称重流程可指定 4 位
  */
-export function formatWeight(value) {
+export function formatWeight(value, precision = 2) {
   if (value === null || value === undefined || value === '') return '-'
   const num = Number(value)
   if (Number.isNaN(num)) return '-'
-  return `${num.toFixed(2)} g`
+  return `${num.toFixed(precision)} g`
 }

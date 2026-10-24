@@ -21,3 +21,6 @@ PyJWT==2.15.1
 
 # Excel 导出（出入库记录）
 openpyxl==3.1.5
+
+# RS232 转 USB 天平读取
+pyserial==3.5

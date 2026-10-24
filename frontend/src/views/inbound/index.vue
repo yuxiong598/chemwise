@@ -3,7 +3,7 @@
     <template #header>
       <div class="card-header">
         <span>化学品入库</span>
-        <span class="header-tip">仅管理员可入库；支持标签识别，天平接入前人工称重</span>
+        <span class="header-tip">仅管理员可入库；支持标签识别、串口自动称重与人工输入</span>
       </div>
     </template>
 
@@ -72,22 +72,16 @@
 
     <!-- 步骤 2：称重 -->
     <div v-else-if="currentStep === 2" class="step-body">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="天平尚未接入"
-        description="当前请人工输入带瓶毛重；接入 RS232 天平后会自动读取，人工输入保留为兜底。"
-        class="step-alert"
-      />
+      <BalanceReader ref="balanceRef" @weight="form.gross_weight = $event" @automatic="automaticWeight = $event" />
 
       <el-form label-width="140px" class="step-form">
         <el-form-item label="毛重（带瓶，g）" required>
           <el-input-number
             v-model="form.gross_weight"
+            :disabled="automaticWeight"
             :min="0"
             :max="999999"
-            :precision="2"
+            :precision="4"
             :step="10"
             controls-position="right"
             style="width: 220px"
@@ -234,12 +228,14 @@ import { ElMessage } from 'element-plus'
 import { getChemicals } from '@/api/chemical'
 import { stockIn } from '@/api/stock'
 import { useUserStore } from '@/store/user'
-import { formatWeight } from '@/utils/format'
+import { formatWeight as formatSharedWeight } from '@/utils/format'
 import LabelRecognition from '@/components/LabelRecognition.vue'
+import BalanceReader from '@/components/BalanceReader.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const formatWeight = (value) => formatSharedWeight(value, 4)
 
 const steps = ['人脸核验', 'OCR识别', '称重', '读取瓶号', '上架入库', '完成']
 const currentStep = ref(0)
@@ -248,6 +244,8 @@ const chemicals = ref([])
 const result = ref(null)
 const bottleInputRef = ref()
 const labelRef = ref()
+const balanceRef = ref()
+const automaticWeight = ref(false)
 
 function acceptRecognized(chemical) {
   const index = chemicals.value.findIndex((item) => item.id === chemical.id)
@@ -340,6 +338,7 @@ async function nextStep() {
   }
 
   if (currentStep.value === 2) {
+    if (balanceRef.value && !balanceRef.value.canProceed()) { ElMessage.warning('请等待新的稳定读数或锁定重量，也可切换手工输入'); return }
     if (!validateWeight()) return
     currentStep.value = 3
     nextTick(() => bottleInputRef.value?.focus())

@@ -21,6 +21,7 @@
 - 新模型需在 `app/models/__init__.py` 中导入，`create_all` 才能建表
 - DeepSeek 密钥只放 `backend/.env`（`DEEPSEEK_API_KEY`，模型 `deepseek-flash`）；识别结果必须前端人工确认后才能入库
 - 标签识别只提取名称；CAS 是待人工核对的建议，规格/纯度人工填写且可空。`ocr_record` 保存原始/解析/确认结果；固定线程 + 数据库等待队列仅支持单 Uvicorn 进程，不增加 `--workers`。使用说明见 `docs/标签识别使用说明.md`。
+- 天平用 pyserial 3.5，单后端进程单设备；后台线程持有句柄，页面取缓存，不逐次开关串口。Windows 配置失败的项目内兼容补丁仅在实际 8N1/波特率核对成功后继续。库存要毛重，NT 默认拒绝，允许人工确认未去皮；入库/出库前后分别采集，带单位换算 g，无单位默认 kg 可选。保留手工输入、锁定、过期拦截与会话隔离，详见 `docs/天平读取使用说明.md`；尚待 USB 实机验收。
 - 库存按**瓶**管理：`chemical_bottle` 用瓶身企业条码标识（一物一码、空瓶不复用），**库存按带瓶毛重（含瓶）**，出库量 = 取用前后毛重差；皮重只作参考净量；`weight_record` 已取消，不要再建
 - 出库必须记录 `loss_weight` / `residual_weight` 并参与库存计算；库存异常用 `/chemicals/{id}/recalc-stock` 重算
 - 版本控制用 git，每完成一步提交一次；`backend/.env` 禁止入库
