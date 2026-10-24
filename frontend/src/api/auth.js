@@ -18,3 +18,5 @@ export function login(data) {
 export function getMe() {
   return request.get('/users/me')
 }
+
+export const getSession = () => request.get('/auth/session')

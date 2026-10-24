@@ -3,7 +3,7 @@
  * token 同时保存在 Pinia 和 localStorage（刷新页面后从 localStorage 恢复）
  */
 import { defineStore } from 'pinia'
-import { login as loginApi, getMe } from '@/api/auth'
+import { login as loginApi, getSession } from '@/api/auth'
 import { getToken, setToken, removeToken } from '@/utils/auth'
 
 // 角色中文名
@@ -16,7 +16,9 @@ export const ROLE_LABELS = {
 export const useUserStore = defineStore('user', {
   state: () => ({
     token: getToken(),
-    userInfo: null
+    userInfo: null,
+    faceVerified: false,
+    loginMethod: 'password'
   }),
 
   getters: {
@@ -29,14 +31,27 @@ export const useUserStore = defineStore('user', {
     /** 登录：调用接口，保存 token 和用户信息 */
     async login(username, password) {
       const res = await loginApi({ username, password })
+      this.acceptSession(res)
+    },
+
+    /** 验证状态只接受后端响应；前端状态不能替代库存接口校验。 */
+    acceptSession(res) {
       this.token = res.access_token
       this.userInfo = res.user
+      this.faceVerified = res.face_verified === true
+      this.loginMethod = res.login_method || 'password'
       setToken(res.access_token)
     },
 
     /** 拉取当前用户信息（刷新页面后，用 token 恢复用户信息） */
     async fetchUserInfo() {
-      this.userInfo = await getMe()
+      const token = getToken()
+      if (this.token !== token) { this.token = token; this.userInfo = null; this.faceVerified = false }
+      const res = await getSession()
+      if (token !== this.token || token !== getToken()) return this.userInfo
+      this.userInfo = res.user
+      this.faceVerified = res.face_verified === true
+      this.loginMethod = res.login_method || 'password'
       return this.userInfo
     },
 
@@ -49,6 +64,8 @@ export const useUserStore = defineStore('user', {
     resetState() {
       this.token = ''
       this.userInfo = null
+      this.faceVerified = false
+      this.loginMethod = 'password'
       removeToken()
     }
   }

@@ -4,7 +4,13 @@
       <h2 class="title">化学品智能管理系统</h2>
       <p class="subtitle">用户登录</p>
 
+      <el-radio-group v-model="loginMode" class="login-modes">
+        <el-radio-button value="password">账号密码登录</el-radio-button>
+        <el-radio-button value="face">刷脸登录</el-radio-button>
+      </el-radio-group>
+
       <el-form
+        v-if="loginMode === 'password'"
         ref="formRef"
         :model="form"
         :rules="rules"
@@ -31,23 +37,31 @@
           </el-button>
         </el-form-item>
       </el-form>
+      <FaceCapture v-else mode="login" @success="acceptFaceLogin" />
     </el-card>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
+import FaceCapture from '@/components/FaceCapture.vue'
 
 const router = useRouter()
-const route = useRoute()
 const userStore = useUserStore()
 
 const formRef = ref()
 const loading = ref(false)
+const loginMode = ref('password')
+
+function acceptFaceLogin(result) {
+  userStore.acceptSession(result)
+  ElMessage.success('刷脸登录成功，本次身份已验证')
+  router.replace('/dashboard')
+}
 
 const form = reactive({
   username: '',
@@ -70,8 +84,8 @@ async function handleLogin() {
   try {
     await userStore.login(form.username, form.password)
     ElMessage.success('登录成功')
-    // 如果是被拦截到登录页的，登录后回到原来的页面
-    router.replace(route.query.redirect || '/dashboard')
+    // 密码登录先到首页，验证身份后才可办理出入库。
+    router.replace('/dashboard')
   } catch {
     // 错误提示已由 request.js 统一弹出，这里只清空密码
     form.password = ''
@@ -112,4 +126,5 @@ async function handleLogin() {
 .login-btn {
   width: 100%;
 }
+.login-modes { margin-bottom: 20px; }
 </style>

@@ -17,3 +17,11 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+    face_verified: bool = False
+    login_method: str = 'password'
+
+
+class SessionResponse(BaseModel):
+    user: UserOut
+    face_verified: bool
+    login_method: str

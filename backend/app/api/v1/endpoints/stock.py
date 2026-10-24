@@ -1,5 +1,5 @@
 """
-出入库接口：入库仅管理员；出库、记录查询与导出所有登录用户可用
+出入库须本次登录通过人脸验证，入库仍仅管理员；记录查询与导出登录即可
 """
 from datetime import date
 from urllib.parse import quote
@@ -7,7 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_face_verified, require_verified_admin
 from app.core.database import get_db
 from app.models.stock_record import StockRecordType
 from app.models.user import User
@@ -28,12 +28,12 @@ router = APIRouter()
     "/in",
     response_model=StockInResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="化学品入库（仅管理员）",
+    summary="化学品入库（已验脸的管理员）",
 )
 def stock_in(
     body: StockInRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(require_verified_admin),
 ):
     return stock_service.stock_in(db, body, current_user)
 
@@ -42,12 +42,12 @@ def stock_in(
     "/out",
     response_model=StockOutResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="化学品出库（登录用户，学生可出库）",
+    summary="化学品出库（已验脸的登录用户，学生可出库）",
 )
 def stock_out(
     body: StockOutRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_face_verified),
 ):
     return stock_service.stock_out(db, body, current_user)
 

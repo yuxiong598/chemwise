@@ -24,3 +24,7 @@ openpyxl==3.1.5
 
 # RS232 转 USB 天平读取
 pyserial==3.5
+
+# YuNet 检测与 SFace 特征提取（浏览器负责摄像头，无需 OpenCV GUI）
+opencv-python-headless==4.13.0.92
+numpy==2.2.6

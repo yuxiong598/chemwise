@@ -123,6 +123,13 @@ router.beforeEach(async (to) => {
     return { path: '/dashboard' }
   }
 
+  // 出入库前向后端确认本次登录已验脸；模板删除/重录后也会失效。
+  if (['Inbound', 'Outbound'].includes(to.name)) {
+    try { await userStore.fetchUserInfo() }
+    catch { return { path: '/dashboard' } }
+    if (!userStore.faceVerified) return { path: '/dashboard', query: { verify: '1' } }
+  }
+
   return true
 })
 

@@ -21,3 +21,6 @@ uploads/
 
 # 本机天平系统配置（由管理页面保存）
 /backend/data/balance_settings.json*
+/backend/face_models/*.onnx
+/backend/face_models/*.part
+/.tmp-face/

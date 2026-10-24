@@ -13,19 +13,8 @@
       <el-step v-for="step in steps" :key="step" :title="step" />
     </el-steps>
 
-    <!-- 步骤 0：人脸核验占位 -->
+    <!-- 步骤 0：识别化学品 -->
     <div v-if="currentStep === 0" class="step-body">
-      <el-result icon="info" title="人脸核验暂未启用">
-        <template #sub-title>
-          人脸识别模块将在后续步骤接入，当前直接进入下一步。
-          <br />
-          当前操作人：{{ userStore.userInfo?.real_name || userStore.userInfo?.username }}
-        </template>
-      </el-result>
-    </div>
-
-    <!-- 步骤 1：识别化学品 -->
-    <div v-else-if="currentStep === 1" class="step-body">
       <LabelRecognition ref="labelRef" @picked="acceptRecognized" @clear="clearRecognized" />
 
       <el-form label-width="100px" class="step-form">
@@ -64,8 +53,8 @@
       </el-form>
     </div>
 
-    <!-- 步骤 2：选择瓶 -->
-    <div v-else-if="currentStep === 2" class="step-body">
+    <!-- 步骤 1：选择瓶 -->
+    <div v-else-if="currentStep === 1" class="step-body">
       <el-alert
         type="info"
         :closable="false"
@@ -123,8 +112,8 @@
       />
     </div>
 
-    <!-- 步骤 3：出库前称重 -->
-    <div v-else-if="currentStep === 3" class="step-body">
+    <!-- 步骤 2：出库前称重 -->
+    <div v-else-if="currentStep === 2" class="step-body">
       <BalanceReader ref="balanceRef" key="before" @weight="form.weight_before = $event" @automatic="automaticWeight = $event" />
 
       <el-form label-width="160px" class="step-form">
@@ -158,8 +147,8 @@
       />
     </div>
 
-    <!-- 步骤 4：领用 -->
-    <div v-else-if="currentStep === 4" class="step-body">
+    <!-- 步骤 3：领用 -->
+    <div v-else-if="currentStep === 3" class="step-body">
       <el-result icon="info" title="请取用试剂">
         <template #sub-title>
           取用完成后点击下一步，再称量「出库后毛重」。
@@ -169,8 +158,8 @@
       </el-result>
     </div>
 
-    <!-- 步骤 5：出库后称重 + 确认 -->
-    <div v-else-if="currentStep === 5" class="step-body">
+    <!-- 步骤 4：出库后称重 + 确认 -->
+    <div v-else-if="currentStep === 4" class="step-body">
       <BalanceReader ref="balanceRef" key="after" @weight="form.weight_after = $event" @automatic="automaticWeight = $event" />
       <el-alert
         type="info"
@@ -223,8 +212,8 @@
       </el-descriptions>
     </div>
 
-    <!-- 步骤 6：完成 -->
-    <div v-else-if="currentStep === 6 && result" class="step-body">
+    <!-- 步骤 5：完成 -->
+    <div v-else-if="currentStep === 5 && result" class="step-body">
       <el-result icon="success" title="出库完成">
         <template #sub-title>
           {{ result.record.chemical_name }} · 瓶号 {{ result.bottle.bottle_no }} ·
@@ -267,15 +256,15 @@
       </div>
     </div>
 
-    <div v-if="currentStep < 6" class="step-footer">
+    <div v-if="currentStep < 5" class="step-footer">
       <el-button :disabled="currentStep === 0 || submitting" @click="prevStep">上一步</el-button>
       <el-button
-        v-if="currentStep < 5"
+        v-if="currentStep < 4"
         type="primary"
         :disabled="submitting"
         @click="nextStep"
       >
-        {{ currentStep === 0 ? '开始出库' : '下一步' }}
+        下一步
       </el-button>
       <el-button v-else type="primary" :loading="submitting" @click="submitOutbound">
         确认出库
@@ -301,7 +290,7 @@ const router = useRouter()
 const userStore = useUserStore()
 const formatWeight = (value) => formatSharedWeight(value, 4)
 
-const steps = ['人脸核验', 'OCR识别', '选择瓶', '出库前称重', '领用', '出库后称重', '完成']
+const steps = ['OCR识别', '选择瓶', '出库前称重', '领用', '出库后称重', '完成']
 const currentStep = ref(0)
 const submitting = ref(false)
 const chemicals = ref([])
@@ -376,7 +365,7 @@ async function fetchChemicals() {
     const presetId = Number(route.query.chemical_id)
     if (presetId && items.some((item) => item.id === presetId)) {
       form.chemical_id = presetId
-      currentStep.value = 1
+      currentStep.value = 0
     }
   } catch {
     // request.js 已提示
@@ -441,7 +430,7 @@ async function locateBottle() {
 }
 
 async function nextStep() {
-  if (currentStep.value === 1) {
+  if (currentStep.value === 0) {
     if (labelRef.value && !labelRef.value.canProceed()) {
       ElMessage.warning('请先确认识别信息，或点击纯人工输入')
       return
@@ -451,13 +440,23 @@ async function nextStep() {
       return
     }
     await fetchBottles()
+    currentStep.value = 1
+    return
+  }
+
+  if (currentStep.value === 1) {
+    if (!selectedBottle.value) {
+      ElMessage.warning('请选择要出库的瓶')
+      return
+    }
     currentStep.value = 2
     return
   }
 
   if (currentStep.value === 2) {
-    if (!selectedBottle.value) {
-      ElMessage.warning('请选择要出库的瓶')
+    if (balanceRef.value && !balanceRef.value.canProceed()) { ElMessage.warning('请等待新的稳定读数或锁定重量，也可切换手工输入'); return }
+    if (!form.weight_before || form.weight_before <= 0) {
+      ElMessage.warning('请输入大于 0 的出库前毛重')
       return
     }
     currentStep.value = 3
@@ -465,21 +464,11 @@ async function nextStep() {
   }
 
   if (currentStep.value === 3) {
-    if (balanceRef.value && !balanceRef.value.canProceed()) { ElMessage.warning('请等待新的稳定读数或锁定重量，也可切换手工输入'); return }
-    if (!form.weight_before || form.weight_before <= 0) {
-      ElMessage.warning('请输入大于 0 的出库前毛重')
-      return
-    }
     currentStep.value = 4
     return
   }
 
-  if (currentStep.value === 4) {
-    currentStep.value = 5
-    return
-  }
-
-  if (currentStep.value < 5) {
+  if (currentStep.value < 4) {
     currentStep.value += 1
   }
 }
@@ -521,7 +510,7 @@ async function submitOutbound() {
       weight_after: form.weight_after,
       purpose: form.purpose || null
     })
-    currentStep.value = 6
+    currentStep.value = 5
     ElMessage.success('出库完成')
   } catch {
     // request.js 已提示
@@ -538,7 +527,7 @@ async function continueSame() {
   form.purpose = ''
   result.value = null
   await fetchBottles()
-  currentStep.value = 2
+  currentStep.value = 1
 }
 
 function resetAll() {

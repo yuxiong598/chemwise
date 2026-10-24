@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     OCR_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
     OCR_QUEUE_WAIT_SECONDS: int = Field(default=180, ge=10, le=600)
 
+    # SFace 余弦相似度门槛，需按真实摄像头样本校准。
+    FACE_COSINE_THRESHOLD: float = Field(default=0.5, ge=0.363, le=0.95)
+    FACE_LOGIN_MARGIN: float = Field(default=0.08, ge=0.01, le=0.3)
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",

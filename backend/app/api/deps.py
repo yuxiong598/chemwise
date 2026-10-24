@@ -23,22 +23,23 @@ def _unauthorized(detail: str) -> HTTPException:
     )
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
+def get_current_claims(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict:
     if credentials is None:
         raise _unauthorized("未登录或缺少 token")
 
     try:
         payload = decode_access_token(credentials.credentials)
-        user_id = int(payload["sub"])
+        int(payload['sub'])
     except jwt.ExpiredSignatureError:
         raise _unauthorized("token 已过期，请重新登录")
     except (jwt.InvalidTokenError, KeyError, ValueError):
         raise _unauthorized("token 无效")
 
-    user = user_crud.get_user_by_id(db, user_id)
+    return payload
+
+
+def get_current_user(claims: dict = Depends(get_current_claims), db: Session = Depends(get_db)) -> User:
+    user = user_crud.get_user_by_id(db, int(claims['sub']))
     if user is None:
         raise _unauthorized("用户不存在")
     if user.status != UserStatus.ENABLED:
@@ -51,3 +52,17 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员可执行此操作")
     return current_user
+
+
+def require_face_verified(current_user: User = Depends(get_current_user),
+                          claims: dict = Depends(get_current_claims),
+                          db: Session = Depends(get_db)) -> User:
+    from app.services.face_service import is_verified
+    if not is_verified(db, current_user, claims):
+        raise HTTPException(403, '请先到首页完成人脸身份验证，再办理出入库',
+                            headers={'X-Face-Verification': 'required'})
+    return current_user
+
+
+def require_verified_admin(current_user: User = Depends(require_face_verified)) -> User:
+    return require_admin(current_user)

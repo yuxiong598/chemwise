@@ -53,11 +53,14 @@ service.interceptors.response.use(
     return response.data
   },
   (error) => {
+    // 换人登录/注销后，旧请求的失败不能清掉新账号或改变新账号验证状态。
+    const sentAuthorization = error.config?.headers?.Authorization
+    if (sentAuthorization && sentAuthorization !== `Bearer ${getToken()}`) return Promise.reject(error)
     const status = error.response?.status
     const message = getErrorMessage(error)
 
     // 登录接口本身返回 401 表示用户名或密码错误，只提示，不做跳转
-    const isLoginRequest = error.config?.url?.includes('/auth/login')
+    const isLoginRequest = ['/auth/login', '/auth/face-login'].includes(error.config?.url)
 
     if (status === 401 && !isLoginRequest) {
       if (!isRelogin) {
@@ -70,6 +73,10 @@ service.interceptors.response.use(
             isRelogin = false
           })
       }
+    } else if (status === 403 && error.response?.headers?.['x-face-verification'] === 'required') {
+      useUserStore().faceVerified = false
+      ElMessage.warning(message)
+      router.replace({ path: '/dashboard', query: { verify: '1' } })
     } else {
       ElMessage.error(message)
     }

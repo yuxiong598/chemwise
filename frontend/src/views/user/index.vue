@@ -16,10 +16,13 @@
       <el-table-column label="角色" width="100"><template #default="{ row }">{{ ROLE_LABELS[row.role] }}</template></el-table-column>
       <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '禁用' }}</el-tag></template></el-table-column>
       <el-table-column label="创建时间" min-width="170"><template #default="{ row }">{{ formatDateTime(row.created_at) }}</template></el-table-column>
-      <el-table-column label="操作" width="240" fixed="right"><template #default="{ row }">
+      <el-table-column label="人脸" width="90"><template #default="{ row }">{{ row.face_registered ? '已录入' : '未录入' }}</template></el-table-column>
+      <el-table-column label="操作" width="390" fixed="right"><template #default="{ row }">
         <el-button link type="primary" @click="openForm(row)">编辑</el-button>
         <el-button link type="primary" @click="openPassword(row)">重置密码</el-button>
         <el-button link :type="row.status === 1 ? 'danger' : 'success'" :disabled="row.id === userStore.userInfo?.id || busyId === row.id" @click="toggleStatus(row)">{{ row.status === 1 ? '禁用' : '启用' }}</el-button>
+        <el-button link type="primary" :disabled="row.status !== 1" @click="openFace(row)">{{ row.face_registered ? '重新录入人脸' : '录入人脸' }}</el-button>
+        <el-button v-if="row.face_registered" link type="danger" :disabled="busyId === row.id" @click="deleteFace(row)">删除人脸</el-button>
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" :total="total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next" @current-change="fetchList" @size-change="search" />
@@ -45,6 +48,11 @@
     <p class="tip">密码为 6–72 个字符，UTF-8 编码不超过 72 字节。重置后旧密码无法登录；已签发的登录凭证仍按原有效期生效。</p>
     <template #footer><el-button :disabled="savingPassword" @click="passwordVisible = false">取消</el-button><el-button type="primary" :loading="savingPassword" @click="savePassword">重置密码</el-button></template>
   </el-dialog>
+
+  <el-dialog v-model="faceVisible" :title="`人脸录入：${faceUser?.real_name || faceUser?.username || ''}`" width="720px" destroy-on-close :close-on-click-modal="false">
+    <p class="tip">重新录入或删除后，该账号之前的人脸验证状态失效，需要重新验证。</p>
+    <FaceCapture v-if="faceVisible && faceUser" :key="faceUser.id" mode="enroll" :user-id="faceUser.id" :user-label="`${faceUser.real_name}（${faceUser.username}）`" @success="faceSaved" />
+  </el-dialog>
 </template>
 
 <script setup>
@@ -53,6 +61,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createUser, getUsers, resetUserPassword, updateUser, updateUserStatus } from '@/api/user'
 import { ROLE_LABELS, useUserStore } from '@/store/user'
 import { formatDateTime } from '@/utils/format'
+import FaceCapture from '@/components/FaceCapture.vue'
+import { removeFace } from '@/api/face'
 
 const userStore = useUserStore()
 const filters = reactive({ keyword: '', role: '', status: '' })
@@ -61,6 +71,25 @@ const formVisible = ref(false), editingId = ref(null), formRef = ref(), saving =
 const form = reactive({ username: '', real_name: '', user_no: '', role: 'student', password: '' })
 const passwordVisible = ref(false), passwordUser = ref(null), passwordRef = ref(), savingPassword = ref(false)
 const passwordForm = reactive({ password: '', confirm: '' })
+const faceVisible = ref(false), faceUser = ref(null)
+function openFace(row) { faceUser.value = row; faceVisible.value = true }
+async function faceSaved() {
+  faceVisible.value = false
+  ElMessage.success('人脸样本已录入')
+  if (faceUser.value?.id === userStore.userInfo?.id) await userStore.fetchUserInfo()
+  await fetchList()
+}
+async function deleteFace(row) {
+  try { await ElMessageBox.confirm(`删除「${row.username}」的人脸资料？该账号已验证的身份将失效。`, '删除人脸', { type: 'warning' }) }
+  catch { return }
+  busyId.value = row.id
+  try {
+    await removeFace(row.id)
+    if (row.id === userStore.userInfo?.id) await userStore.fetchUserInfo()
+    ElMessage.success('人脸资料已删除'); await fetchList()
+  } catch { /* 请求层提示 */ }
+  finally { busyId.value = null }
+}
 const passwordRule = { validator: (_rule, value, callback) => {
   if (!value?.trim() || value.length < 6 || value.length > 72 || new TextEncoder().encode(value).length > 72) callback(new Error('请输入至少 6 个字符且不超过 72 字节的密码'))
   else callback()

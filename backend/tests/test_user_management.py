@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
-from app.core.security import hash_password
+from app.core.security import create_access_token, hash_password
+from app.models.user_face import UserFace
 from app.main import app
 from app.models.user import User, UserRole
 from app.utils.init_db import create_init_admin
@@ -148,6 +149,15 @@ class UserManagementTest(unittest.TestCase):
         chemical = self.call('POST', '/chemicals', {'chinese_name': '测试试剂', 'category_id': category['id'], 'min_stock': 0, 'unit': 'g'}, token, 201)
         inbound = {'chemical_id': chemical['id'], 'bottle_no': 'test-bottle', 'gross_weight': 500, 'tare_weight': 100}
         self.call('POST', '/stock/in', inbound, student_token, 403)
+        self.call('POST', '/stock/in', inbound, token, 403)  # 密码登录尚未验证人脸。
+        # 本套测试专注业务流程；隔离库中模拟已验证的签名凭证，完整刷脸链路另有专测。
+        with Session(self.engine) as db:
+            for uid in (admin_id, sid):
+                db.get(User, uid).face_registered = True
+                db.add(UserFace(user_id=uid, embedding=[1.0] + [0.0] * 127, version=f'test-face-{uid}'))
+            db.commit()
+        token = create_access_token(admin_id, face_version=f'test-face-{admin_id}')
+        student_token = create_access_token(sid, face_version=f'test-face-{sid}')
         self.call('POST', '/stock/in', inbound, token, 201)
         outbound = self.call('POST', '/stock/out', {'bottle_no': 'test-bottle', 'weight_before': 500, 'weight_after': 480, 'purpose': '权限回归'}, student_token, 201)
         self.assertEqual(outbound['record']['operator_id'], sid)
