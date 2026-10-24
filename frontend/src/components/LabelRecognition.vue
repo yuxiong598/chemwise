@@ -1,30 +1,48 @@
 <template>
   <div class="recognition">
-    <el-alert :type="enabled ? 'info' : 'warning'" :closable="false" show-icon
-      :title="enabled ? '上传标签识别名称，确认后再继续' : '标签识别尚未配置或暂不可用，可使用下方人工选择'"
+    <el-alert :type="manualMode || enabled ? 'info' : 'warning'" :closable="false" show-icon
+      :title="manualMode ? '已切换纯人工输入，请填写名称并选择或新建品种' : initializing ? '正在检查识别服务，可随时切换人工输入' : enabled ? '摄像头拍照或上传标签图片，确认后再继续' : '标签识别暂不可用，请点击纯人工输入'"
       description="CAS 号为模型建议，需要人工核对；规格、纯度由人工填写，不确定可留空。识别结果不会直接修改库存。" />
     <div class="actions">
-      <label><span class="file-label">选择标签图片</span><input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" :disabled="!enabled || busy" @change="chooseFile" /></label>
-      <el-button type="primary" :loading="submitting" :disabled="!enabled || !imageData || busy" @click="startRecognition">{{ job ? '重新识别' : '上传并识别' }}</el-button>
-      <el-button :disabled="submitting || confirming" @click="useManual">纯人工输入</el-button>
+      <template v-if="!manualMode">
+        <el-button :disabled="!enabled || busy" :loading="cameraStarting" @click="openCamera()">摄像头拍照</el-button>
+        <label><span class="file-label">上传标签图片</span><input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" :disabled="!enabled || busy" @change="chooseFile" /></label>
+        <el-button type="primary" :loading="submitting" :disabled="!enabled || !imageData || busy" @click="startRecognition">{{ job ? '重新识别' : '识别此图片' }}</el-button>
+      </template>
+      <el-button :type="manualMode ? 'primary' : 'default'" :disabled="confirming" @click="useManual">纯人工输入</el-button>
+      <el-button v-if="manualMode" :disabled="confirming" @click="returnToRecognition">返回拍照 / 上传识别</el-button>
     </div>
-    <p class="tip">支持 JPEG、PNG、WebP，最大 4 MB。上传后会通过后端发送至识别服务。</p>
+    <template v-if="cameraOpen && !manualMode">
+      <div class="camera-panel">
+        <video ref="cameraVideo" autoplay muted playsinline class="camera-video" @loadeddata="cameraReady = true" />
+        <div class="actions">
+          <el-select v-if="cameraDevices.length > 1" v-model="cameraId" aria-label="选择摄像头" style="width: 220px" :disabled="cameraStarting" @change="openCamera">
+            <el-option v-for="device in cameraDevices" :key="device.deviceId" :label="device.label || '摄像头'" :value="device.deviceId" />
+          </el-select>
+          <el-button type="primary" :disabled="!cameraReady || cameraStarting || busy" @click="takePhoto">拍摄照片</el-button>
+          <el-button @click="closeCamera">关闭摄像头</el-button>
+        </div>
+        <p class="tip">请对准瓶身标签，确保名称清晰。拍照后先预览，再点击“识别此图片”。</p>
+      </div>
+    </template>
+    <p v-if="!manualMode" class="tip">支持 JPEG、PNG、WebP，最大 4 MB。图片提交后会通过后端发送至识别服务。</p>
     <el-image v-if="previewUrl" :src="previewUrl" fit="contain" class="preview" :preview-src-list="[previewUrl]" />
     <el-alert v-if="job && ['queued', 'processing'].includes(job.status)" type="info" :closable="false" show-icon
       :title="job.status === 'queued' ? `正在排队，当前等待位置：${job.queue_position || 1}` : '正在识别标签，请稍候…'" />
     <el-alert v-if="error || job?.error_msg" type="warning" :title="error || job.error_msg" :closable="false" show-icon />
     <el-button v-if="pollPaused && job" class="actions" @click="poll">恢复查询</el-button>
 
-    <template v-if="job && ['pending', 'failed'].includes(job.status)">
+    <template v-if="manualMode || (job && ['pending', 'failed'].includes(job.status))">
       <div class="actions">
-        <el-tag v-if="job.status === 'pending'">识别完成，待人工确认</el-tag>
-        <el-button @click="correcting = true">人工纠错</el-button>
-        <el-button :disabled="!review.chinese_name || candidateLoading" :loading="candidateLoading" @click="findCandidates">按名称查找已有品种</el-button>
+        <el-tag v-if="manualMode">人工输入，无需上传图片</el-tag>
+        <el-tag v-else-if="job.status === 'pending'">识别完成，待人工确认</el-tag>
+        <el-button v-if="!manualMode" @click="correcting = true">人工纠错</el-button>
+        <el-button :disabled="!review.chinese_name || candidateLoading || confirming" :loading="candidateLoading" @click="findCandidates">按名称查找已有品种</el-button>
       </div>
-      <p v-if="job.parsed_result?.warning" class="tip">{{ job.parsed_result.warning }}</p>
-      <el-form label-width="110px" @submit.prevent>
-        <el-form-item label="名称" required><el-input v-model.trim="review.chinese_name" :disabled="!correcting" maxlength="100" @input="nameChanged" /></el-form-item>
-        <el-form-item label="CAS 建议/修正"><el-input v-model.trim="review.cas_no" :disabled="!correcting" maxlength="30" placeholder="未知可留空；点击人工纠错可修改或清空" @input="casChanged" /></el-form-item>
+      <p v-if="job?.parsed_result?.warning" class="tip">{{ job.parsed_result.warning }}</p>
+      <el-form label-width="110px" :disabled="confirming || submitting" @submit.prevent>
+        <el-form-item label="名称" required><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对化学品名称" @input="nameChanged" /></el-form-item>
+        <el-form-item :label="manualMode ? 'CAS 号（选填）' : 'CAS 建议/修正'"><el-input v-model.trim="review.cas_no" :disabled="!manualMode && !correcting" maxlength="30" placeholder="不确定可留空" @input="casChanged" /></el-form-item>
         <el-form-item v-if="review.cas_no" label="CAS 核对"><el-checkbox v-model="review.cas_reviewed">我已人工核对该 CAS 号，确认用于当前名称</el-checkbox></el-form-item>
         <el-form-item label="规格（人工）"><el-input v-model.trim="review.specification" maxlength="50" placeholder="选填，不确定可留空" /></el-form-item>
         <el-form-item label="纯度（人工）"><el-input v-model.trim="review.purity" maxlength="30" placeholder="选填，不确定可留空" /></el-form-item>
@@ -41,37 +59,75 @@
           <el-form-item label="分类" required><el-select v-model="categoryId" style="width: 100%"><el-option v-for="item in categories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
           <el-form-item label="最低带瓶库存"><el-input-number v-model="minStock" :min="0" :max="999999" :precision="2" /><span class="tip">g</span></el-form-item>
         </template>
-        <el-form-item><el-button type="success" :loading="confirming" @click="confirmInformation">确认信息</el-button></el-form-item>
+        <el-form-item><el-button type="success" :loading="confirming" :disabled="submitting || candidateLoading || (manualMode && manualConfirmed)" @click="confirmInformation">{{ manualMode && manualConfirmed ? '已确认' : '确认信息' }}</el-button></el-form-item>
       </el-form>
     </template>
-    <el-alert v-if="job?.status === 'confirmed'" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
+    <el-alert v-if="job?.status === 'confirmed' || manualConfirmed" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getChemicals } from '@/api/chemical'
+import { createChemical, getChemical, getChemicals } from '@/api/chemical'
 import { getCategories } from '@/api/category'
 import { confirmOcr, discardOcr, getActiveOcr, getOcr, getOcrConfig, getOcrImage, submitOcr } from '@/api/ocr'
 import { useUserStore } from '@/store/user'
+import { cameraErrorMessage, captureFrame, newRequestId, stopStream } from '@/utils/labelCapture'
 
 const props = defineProps({ allowCreate: { type: Boolean, default: false } })
 const emit = defineEmits(['picked', 'clear'])
 const storageKey = `ocr_active_${useUserStore().userInfo?.id}`
 const enabled = ref(false), initializing = ref(true), submitting = ref(false), confirming = ref(false), candidateLoading = ref(false)
+const manualMode = ref(false), manualConfirmed = ref(false)
 const job = ref(null), error = ref(''), pollPaused = ref(false), correcting = ref(false)
-const imageData = ref(''), previewUrl = ref(''), fileInput = ref()
+const imageData = ref(''), previewUrl = ref(''), fileInput = ref(), nameInput = ref()
+const cameraVideo = ref(), cameraOpen = ref(false), cameraStarting = ref(false), cameraReady = ref(false)
+const cameraDevices = ref([]), cameraId = ref('')
 const candidates = ref([]), categories = ref([]), matchMode = ref('existing'), chemicalId = ref(null), categoryId = ref(null), minStock = ref(0)
 const review = reactive({ chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
 const busy = computed(() => initializing.value || submitting.value || confirming.value || ['queued', 'processing'].includes(job.value?.status))
-let timer, alive = true, requestId = null, candidateRequest = 0
+function invalidateManualConfirmation() {
+  if (manualMode.value && manualConfirmed.value) { manualConfirmed.value = false; emit('clear') }
+}
+watch(() => [review.chinese_name, review.cas_no, review.specification, review.purity, review.cas_reviewed, matchMode.value, chemicalId.value, categoryId.value, minStock.value], () => {
+  invalidateManualConfirmation()
+})
+// 切换模式或图片时递增版本，阻止旧初始化、轮询和上传结果覆盖新表单。
+let timer, alive = true, epoch = 0, requestId = null, candidateRequest = 0, cameraRequest = 0, cameraStream = null
 
-function message(exc) { return typeof exc.response?.data?.detail === 'string' ? exc.response.data.detail : '操作失败，请稍后再试或使用人工输入' }
+function message(exc) { return typeof exc?.response?.data?.detail === 'string' ? exc.response.data.detail : '操作失败，请稍后再试或使用人工输入' }
+function current(version) { return alive && version === epoch }
 function stopPolling() { clearTimeout(timer) }
 function setPreview(url) { if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value); previewUrl.value = url }
-function nameChanged() { review.cas_no = ''; review.cas_source = 'none'; review.cas_reviewed = false; chemicalId.value = null; candidates.value = []; candidateRequest++; candidateLoading.value = false }
-function casChanged() { review.cas_source = review.cas_no ? 'manual' : 'none'; review.cas_reviewed = false }
+function closeCamera() {
+  cameraRequest++
+  stopStream(cameraStream); cameraStream = null
+  if (cameraVideo.value) cameraVideo.value.srcObject = null
+  cameraOpen.value = false; cameraStarting.value = false; cameraReady.value = false
+}
+function cancelInBackground(record) {
+  if (!record || ['confirmed', 'discarded'].includes(record.status)) return
+  // 人工模式不等待服务器取消；离线时也必须立即显示输入表单。
+  discardOcr(record.id).catch(() => {
+    if (alive && manualMode.value) error.value = '已进入人工输入。旧识别任务取消未成功，可能仍会完成，但不会覆盖当前输入。'
+  })
+}
+function resetWork() {
+  const previous = job.value
+  epoch++; candidateRequest++; stopPolling(); closeCamera()
+  job.value = null; initializing.value = false; submitting.value = false; candidateLoading.value = false
+  manualConfirmed.value = false; pollPaused.value = false; error.value = ''
+  sessionStorage.removeItem(storageKey)
+  cancelInBackground(previous)
+  return epoch
+}
+function nameChanged() {
+  invalidateManualConfirmation()
+  review.cas_no = ''; review.cas_source = 'none'; review.cas_reviewed = false
+  chemicalId.value = null; candidates.value = []; candidateRequest++; candidateLoading.value = false
+}
+function casChanged() { invalidateManualConfirmation(); review.cas_source = review.cas_no ? 'manual' : 'none'; review.cas_reviewed = false }
 function loadReview() {
   const parsed = job.value.parsed_result || {}
   Object.assign(review, { chinese_name: parsed.chinese_name || '', cas_no: parsed.cas_suggestion || '', specification: '', purity: '', cas_source: parsed.cas_suggestion ? 'model' : 'none', cas_reviewed: false })
@@ -80,6 +136,7 @@ function loadReview() {
   if (review.chinese_name) findCandidates()
 }
 async function findCandidates() {
+  if (confirming.value) return
   const version = ++candidateRequest
   candidateLoading.value = true
   try {
@@ -90,99 +147,187 @@ async function findCandidates() {
 }
 async function poll() {
   stopPolling(); pollPaused.value = false; error.value = ''
-  if (!job.value || !alive) return
-  const id = job.value.id
+  if (!job.value || !alive || manualMode.value) return
+  const id = job.value.id, version = epoch
   try {
     const data = await getOcr(id)
-    if (!alive || job.value?.id !== id) return
+    if (!current(version) || job.value?.id !== id) return
     job.value = data
     if (['queued', 'processing'].includes(data.status)) timer = setTimeout(poll, 1200)
     else if (['pending', 'failed'].includes(data.status)) loadReview()
-  } catch (exc) { if (alive) { error.value = message(exc); pollPaused.value = true } }
+  } catch (exc) { if (current(version)) { error.value = message(exc); pollPaused.value = true } }
 }
-async function abandonCurrent() {
-  if (job.value && !['confirmed', 'discarded'].includes(job.value.status)) await discardOcr(job.value.id)
-  stopPolling(); sessionStorage.removeItem(storageKey); job.value = null
+async function prepareImage(file) {
+  const version = resetWork()
+  imageData.value = ''; setPreview(''); submitting.value = true; emit('clear')
+  try {
+    const dataUrl = await readImage(file)
+    if (!current(version)) return
+    setPreview(URL.createObjectURL(file)); imageData.value = dataUrl.split(',')[1]; requestId = newRequestId()
+  } catch (exc) { if (current(version)) error.value = message(exc) }
+  finally { if (current(version)) submitting.value = false }
+}
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
 }
 async function chooseFile(event) {
   const file = event.target.files?.[0]
-  if (!file) return
+  if (!file || busy.value || manualMode.value) return
   if (file.size > 4 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     ElMessage.warning('请选择不超过 4 MB 的 JPEG、PNG 或 WebP 图片'); event.target.value = ''; return
   }
+  await prepareImage(file)
+}
+async function openCamera(deviceId = '') {
+  if (busy.value || manualMode.value) return
+  if (!navigator.mediaDevices?.getUserMedia) {
+    error.value = '当前浏览器无法打开摄像头。请通过 localhost 或 HTTPS 访问，或使用上传图片。'
+    return
+  }
+  closeCamera(); cameraOpen.value = true; cameraStarting.value = true; error.value = ''
+  const version = epoch, cameraVersion = cameraRequest
+  let stream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+    if (!current(version) || cameraVersion !== cameraRequest) { stopStream(stream); return }
+    cameraStream = stream
+    await nextTick()
+    if (!current(version) || cameraVersion !== cameraRequest || !cameraVideo.value) { stopStream(stream); return }
+    cameraVideo.value.srcObject = stream
+    await cameraVideo.value.play()
+    if (!current(version) || cameraVersion !== cameraRequest) return
+    cameraReady.value = cameraVideo.value.readyState >= 2
+    cameraStarting.value = false
+    cameraId.value = stream.getVideoTracks()[0]?.getSettings?.().deviceId || deviceId
+    // 部分浏览器不支持枚举设备，仍然允许使用当前摄像头拍照。
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices?.()
+      if (current(version) && cameraVersion === cameraRequest) cameraDevices.value = (devices || []).filter((device) => device.kind === 'videoinput')
+    } catch { /* 当前画面仍然可用 */ }
+  } catch (exc) {
+    stopStream(stream)
+    if (current(version) && cameraVersion === cameraRequest) { closeCamera(); error.value = cameraErrorMessage(exc) }
+  } finally { if (current(version) && cameraVersion === cameraRequest) cameraStarting.value = false }
+}
+async function takePhoto() {
+  if (busy.value || !cameraReady.value) return
+  const version = epoch, cameraVersion = cameraRequest
   submitting.value = true
   try {
-    await abandonCurrent()
-    const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file) })
-    if (!alive) return
-    setPreview(URL.createObjectURL(file)); imageData.value = dataUrl.split(',')[1]; requestId = crypto.randomUUID()
-    error.value = ''; emit('clear')
-  } catch (exc) { error.value = message(exc) }
-  finally { submitting.value = false }
+    const photo = await captureFrame(cameraVideo.value)
+    if (!current(version) || cameraVersion !== cameraRequest) return
+    // 拍照后关闭摄像头；照片预览沿用上传图片的识别入口。
+    await prepareImage(photo)
+  } catch (exc) { if (current(version)) error.value = exc.message || '拍照失败，请重试或上传图片' }
+  finally { if (current(version)) submitting.value = false }
 }
 async function startRecognition() {
-  if (busy.value || !imageData.value) return
-  submitting.value = true; error.value = ''
+  if (busy.value || manualMode.value || !imageData.value) return
+  const previous = job.value
+  const version = resetWork()
+  if (previous) requestId = newRequestId()
+  requestId ||= newRequestId()
+  submitting.value = true
   try {
-    if (job.value) { await abandonCurrent(); requestId = crypto.randomUUID() }
     const data = await submitOcr({ request_id: requestId, image_base64: imageData.value })
-    if (!alive) return
+    if (!current(version)) { cancelInBackground(data); return }
     job.value = data; sessionStorage.setItem(storageKey, String(data.id)); emit('clear'); poll()
-  } catch (exc) { if (alive) error.value = message(exc) }
-  finally { submitting.value = false }
+  } catch (exc) { if (current(version)) error.value = message(exc) }
+  finally { if (current(version)) submitting.value = false }
 }
-async function useManual() {
-  if (initializing.value || submitting.value || confirming.value) return
-  try { await abandonCurrent(); imageData.value = ''; setPreview(''); error.value = ''; pollPaused.value = false; if (fileInput.value) fileInput.value.value = ''; emit('clear') }
-  catch (exc) { error.value = message(exc) }
+function useManual() {
+  if (confirming.value) return
+  resetWork(); manualMode.value = true; correcting.value = true
+  imageData.value = ''; requestId = null; setPreview('')
+  if (fileInput.value) fileInput.value.value = ''
+  Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
+  chemicalId.value = null; matchMode.value = 'existing'; emit('clear')
+  nextTick(() => nameInput.value?.focus())
+}
+function returnToRecognition() {
+  if (confirming.value) return
+  resetWork(); manualMode.value = false; imageData.value = ''; requestId = null; setPreview(''); emit('clear')
+  initializeRecognition(false)
 }
 async function confirmInformation() {
-  if (confirming.value) return
-  if (!review.chinese_name || (review.cas_no && !review.cas_reviewed)) { ElMessage.warning('请填写名称，并核对 CAS 建议或将其清空'); return }
-  if ((matchMode.value === 'existing' && !chemicalId.value) || (matchMode.value === 'new' && !categoryId.value)) { ElMessage.warning('请选择已有品种或新建品种的分类'); return }
+  if (confirming.value || submitting.value || candidateLoading.value || (manualMode.value && manualConfirmed.value)) return
+  if (!review.chinese_name || (review.cas_no && !review.cas_reviewed)) { ElMessage.warning('请填写名称，并核对 CAS 号或将其清空'); return }
+  if ((matchMode.value === 'existing' && !chemicalId.value) || (matchMode.value === 'new' && (!props.allowCreate || !categoryId.value))) { ElMessage.warning('请选择已有品种或新建品种的分类'); return }
   confirming.value = true; error.value = ''
+  closeCamera()
   try {
-    const data = await confirmOcr(job.value.id, {
-      review: { ...review, cas_no: review.cas_no || null, specification: review.specification || null, purity: review.purity || null, cas_source: review.cas_no ? review.cas_source : 'none' },
-      chemical_id: matchMode.value === 'existing' ? chemicalId.value : null,
-      category_id: matchMode.value === 'new' ? categoryId.value : null,
-      min_stock: matchMode.value === 'new' ? minStock.value : 0
-    })
-    job.value = data; sessionStorage.removeItem(storageKey)
-    emit('picked', data.confirmed_result.chemical); ElMessage.success('信息已人工确认，尚未修改库存')
+    let chemical
+    if (manualMode.value) {
+      if (matchMode.value === 'new') {
+        chemical = await createChemical({ chinese_name: review.chinese_name, cas_no: review.cas_no || null,
+          specification: review.specification || null, purity: review.purity || null,
+          category_id: categoryId.value, min_stock: minStock.value, unit: 'g' })
+      } else {
+        chemical = await getChemical(chemicalId.value)
+        for (const [field, label] of [['cas_no', 'CAS 号'], ['specification', '规格'], ['purity', '纯度']]) {
+          if (review[field] && review[field] !== chemical[field]) { error.value = `人工填写的${label}与所选品种不一致，请重新选择品种`; return }
+        }
+      }
+      manualConfirmed.value = true
+    } else {
+      if (!job.value || !['pending', 'failed'].includes(job.value.status)) return
+      const data = await confirmOcr(job.value.id, {
+        review: { ...review, cas_no: review.cas_no || null, specification: review.specification || null, purity: review.purity || null, cas_source: review.cas_no ? review.cas_source : 'none' },
+        chemical_id: matchMode.value === 'existing' ? chemicalId.value : null,
+        category_id: matchMode.value === 'new' ? categoryId.value : null,
+        min_stock: matchMode.value === 'new' ? minStock.value : 0
+      })
+      job.value = data; sessionStorage.removeItem(storageKey); chemical = data.confirmed_result.chemical
+    }
+    emit('picked', chemical); ElMessage.success('信息已确认，尚未修改库存')
   } catch (exc) { error.value = message(exc) }
   finally { confirming.value = false }
 }
-defineExpose({ canProceed: () => !busy.value && ((!job.value && !imageData.value) || job.value?.status === 'confirmed') })
-onMounted(async () => {
+defineExpose({ canProceed: () => !confirming.value && (manualMode.value || (!busy.value && !cameraOpen.value && !cameraStarting.value && ((!job.value && !imageData.value) || job.value?.status === 'confirmed'))) })
+async function initializeRecognition(restore = true) {
+  const version = epoch
+  initializing.value = true
   try {
-  try { enabled.value = (await getOcrConfig()).enabled } catch { /* 人工输入仍可用 */ }
-  if (props.allowCreate) { try { categories.value = await getCategories() } catch { /* 请求层提示 */ } }
-  let id = Number(sessionStorage.getItem(storageKey))
-  if (!id && alive) {
     try {
+      const config = await getOcrConfig()
+      if (!current(version)) return
+      enabled.value = config.enabled
+    } catch { /* 人工输入不依赖识别服务 */ }
+    if (!current(version) || manualMode.value || !restore) return
+    let id = Number(sessionStorage.getItem(storageKey))
+    if (!id) {
       const active = await getActiveOcr()
-      if (active && alive) { id = active.id; sessionStorage.setItem(storageKey, String(id)) }
-    } catch { /* 查询失败不阻止人工输入 */ }
-  }
-  if (id && alive) {
-    try {
-      const data = await getOcr(id)
-      if (!alive) return
-      job.value = data
-      if (['confirmed', 'discarded'].includes(data.status)) { job.value = null; sessionStorage.removeItem(storageKey); return }
-      emit('clear')
-      const image = await getOcrImage(id)
-      if (!alive) return
-      setPreview(URL.createObjectURL(image.data))
-      // 恢复后可直接继续查询，也可以重新上传原始图片。
-      imageData.value = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = reject; reader.readAsDataURL(image.data) })
-      requestId = crypto.randomUUID(); poll()
-    } catch (exc) { error.value = message(exc); pollPaused.value = true }
-  }
-  } finally { initializing.value = false }
+      if (!current(version)) { if (manualMode.value) cancelInBackground(active); return }
+      if (active) { id = active.id; sessionStorage.setItem(storageKey, String(id)) }
+    }
+    if (!id) return
+    const data = await getOcr(id)
+    if (!current(version)) { if (manualMode.value) cancelInBackground(data); return }
+    job.value = data
+    if (['confirmed', 'discarded'].includes(data.status)) { job.value = null; sessionStorage.removeItem(storageKey); return }
+    emit('clear')
+    if (['pending', 'failed'].includes(data.status)) loadReview()
+    else poll()
+    const image = await getOcrImage(id)
+    if (!current(version)) return
+    const dataUrl = await readImage(image.data)
+    if (!current(version)) return
+    setPreview(URL.createObjectURL(image.data)); imageData.value = dataUrl.split(',')[1]; requestId = newRequestId()
+  } catch (exc) { if (current(version)) { error.value = message(exc); pollPaused.value = !!job.value } }
+  finally { if (current(version)) initializing.value = false }
+}
+onMounted(() => {
+  if (props.allowCreate) getCategories().then((data) => { if (alive) categories.value = data }).catch(() => {})
+  initializeRecognition()
 })
-onUnmounted(() => { alive = false; stopPolling(); if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value) })
+onUnmounted(() => { alive = false; epoch++; stopPolling(); closeCamera(); setPreview('') })
 </script>
 
 <style scoped>
@@ -191,4 +336,6 @@ onUnmounted(() => { alive = false; stopPolling(); if (previewUrl.value.startsWit
 .file-label { display: block; margin-bottom: 6px; font-size: 13px; }
 .tip { color: #606266; font-size: 12px; line-height: 1.6; }
 .preview { display: block; width: 100%; height: 200px; margin-bottom: 16px; background: #f5f7fa; }
+.camera-panel { margin: 16px 0; padding: 12px; background: #f5f7fa; border-radius: 6px; }
+.camera-video { display: block; width: 100%; max-height: 340px; object-fit: contain; background: #111; }
 </style>
