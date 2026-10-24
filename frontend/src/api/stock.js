@@ -22,3 +22,8 @@ export function getStockRecords(params) {
 export function exportStockRecords(params) {
   return request.get('/stock/records/export', { params, responseType: 'blob' })
 }
+
+/** 仅导出指定日志，使用请求体避免跨页选择时 URL 过长。 */
+export function exportSelectedStockRecords(recordIds) {
+  return request.post('/stock/records/export', { record_ids: recordIds }, { responseType: 'blob' })
+}

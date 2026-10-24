@@ -4,6 +4,7 @@
 SQLite 用于流程/权限验证；MySQL 行锁并发行为需另行验证。
 """
 import json
+from io import BytesIO
 import socket
 import threading
 import time
@@ -13,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 import uvicorn
+from openpyxl import load_workbook
 from sqlalchemy import MetaData, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -67,7 +69,7 @@ class UserManagementTest(unittest.TestCase):
         cls.sock.close()
         cls.engine.dispose()
 
-    def call(self, method, path, body=None, token=None, expected=200):
+    def call(self, method, path, body=None, token=None, expected=200, excel=False):
         headers = {'Content-Type': 'application/json'}
         if token:
             headers['Authorization'] = f'Bearer {token}'
@@ -77,7 +79,14 @@ class UserManagementTest(unittest.TestCase):
             response = self.opener.open(request, timeout=10)
         except HTTPError as error:
             response = error
-        data = json.loads(response.read())
+        content = response.read()
+        if excel and response.code == 200:
+            self.assertEqual(response.headers.get_content_type(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            self.assertIn('attachment;', response.headers['Content-Disposition'])
+            workbook = load_workbook(BytesIO(content), read_only=True)
+            self.addCleanup(workbook.close)
+            return workbook.active
+        data = json.loads(content)
         self.assertEqual(response.code, expected, data)
         return data
 
@@ -147,6 +156,30 @@ class UserManagementTest(unittest.TestCase):
         records = self.call('GET', '/stock/records', token=token)
         self.assertEqual(records['total'], 2)
         self.assertTrue(any(r['operator_id'] == sid for r in records['items']))
+        # Excel 按勾选 ID 查询，实际解包文件核对数量和字段，防止误导出全量。
+        out_id = outbound['record']['id']
+        selected = self.call('POST', '/stock/records/export', {'record_ids': [out_id]}, token, excel=True)
+        self.assertEqual(selected.max_row, 4)
+        self.assertEqual(selected.max_column, 18)
+        self.assertEqual(selected.cell(4, 2).value, '出库')
+        self.assertEqual(selected.cell(4, 11).value, 20)
+        self.assertIn('所选日志', selected.cell(2, 1).value)
+        ids = [r['id'] for r in records['items']]
+        selected_both = self.call('POST', '/stock/records/export', {'record_ids': ids}, token, excel=True)
+        self.assertEqual(selected_both.max_row, 5)
+        duplicate = self.call('POST', '/stock/records/export', {'record_ids': [out_id, out_id]}, token, excel=True)
+        self.assertEqual(duplicate.max_row, 4)
+        for invalid_ids in ([], [0], [-1], ['invalid'], [out_id] * 1001):
+            with self.subTest(record_ids=invalid_ids[:3]):
+                self.call('POST', '/stock/records/export', {'record_ids': invalid_ids}, token, 422)
+        self.call('POST', '/stock/records/export', {'record_ids': [out_id, 999999]}, token, 400)
+        self.call('POST', '/stock/records/export', {'record_ids': [out_id]}, expected=401)
+        self.call('POST', '/stock/records/export', {'record_ids': [out_id]}, student_token, 403)
+        all_rows = self.call('GET', '/stock/records/export', token=token, excel=True)
+        self.assertEqual(all_rows.max_row, 5)
+        filtered = self.call('GET', '/stock/records/export?type=in', token=token, excel=True)
+        self.assertEqual(filtered.max_row, 4)
+        self.assertEqual(filtered.cell(4, 2).value, '入库')
 
 
 if __name__ == '__main__':

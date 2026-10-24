@@ -119,8 +119,9 @@ def list_all_records(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    record_ids: list[int] | None = None,
 ) -> list[StockRecord]:
-    """导出用：取筛选条件下的全部记录，不分页"""
+    """导出用：取筛选条件或明确 ID 范围内的记录，不分页。"""
     stmt = _build_query(
         record_type=record_type,
         chemical_id=chemical_id,
@@ -129,6 +130,8 @@ def list_all_records(
         end_date=end_date,
         keyword=keyword,
     )
+    if record_ids is not None:
+        stmt = stmt.where(StockRecord.id.in_(record_ids))
     stmt = _with_relations(stmt).order_by(
         StockRecord.created_at.desc(), StockRecord.id.desc()
     )

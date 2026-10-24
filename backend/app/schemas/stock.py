@@ -3,11 +3,18 @@
 """
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.stock_record import StockRecordType
 from app.schemas.bottle import BottleOut
+
+
+class StockRecordSelection(BaseModel):
+    """按明确的日志 ID 导出，空列表不能退化为全量导出。"""
+    model_config = ConfigDict(extra="forbid")
+    record_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=1000)
 
 
 class StockInRequest(BaseModel):

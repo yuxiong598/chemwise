@@ -17,6 +17,7 @@ from app.schemas.stock import (
     StockOutRequest,
     StockOutResponse,
     StockRecordPage,
+    StockRecordSelection,
 )
 from app.services import stock_service
 
@@ -76,6 +77,21 @@ def export_records(
         end_date=end_date,
         keyword=keyword,
     )
+    return _excel_response(content, filename)
+
+
+@router.post(
+    "/records/export",
+    summary="仅导出勾选的出入库日志（最多 1000 条）",
+    dependencies=[Depends(get_current_user)],
+)
+def export_selected_records(body: StockRecordSelection, db: Session = Depends(get_db)):
+    # 使用请求体传 ID，跨页选择也不受 URL 长度限制。
+    content, filename = stock_service.export_records(db, record_ids=body.record_ids)
+    return _excel_response(content, filename)
+
+
+def _excel_response(content: bytes, filename: str):
     headers = {
         "Content-Disposition": (
             "attachment; filename=\"stock_records.xlsx\"; "

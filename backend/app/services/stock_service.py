@@ -474,10 +474,13 @@ def export_records(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    record_ids: list[int] | None = None,
 ) -> tuple[bytes, str]:
-    """按筛选条件导出全部记录为 xlsx，返回 (文件内容, 文件名)"""
+    """按筛选条件或明确 ID 导出 xlsx，返回 (文件内容, 文件名)。"""
     _validate_date_range(start_date, end_date)
     keyword = keyword.strip() if keyword else None
+    if record_ids is not None and not record_ids:
+        raise _bad_request("请至少选择一条日志")
 
     records = record_crud.list_all_records(
         db,
@@ -487,7 +490,10 @@ def export_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
+        record_ids=record_ids,
     )
+    if record_ids is not None and len(records) != len(set(record_ids)):
+        raise _bad_request("部分所选日志不存在或不符合条件，请刷新后重新选择")
 
     now = datetime.now()
     workbook = Workbook()
@@ -508,6 +514,7 @@ def export_records(
         f"导出时间：{now:%Y-%m-%d %H:%M:%S}",
         f"记录数：{len(records)}",
     ]
+    filter_parts.append("导出范围：所选日志" if record_ids is not None else "导出范围：全部筛选结果")
     if record_type is not None:
         filter_parts.append("类型：" + ("入库" if record_type == StockRecordType.IN else "出库"))
     if chemical_id is not None:

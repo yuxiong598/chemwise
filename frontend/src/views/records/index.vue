@@ -59,20 +59,29 @@
       <template #header>
         <div class="card-header">
           <span>出入库记录</span>
-          <el-button type="primary" :icon="Download" :loading="exporting" @click="handleExport">
-            导出 Excel
-          </el-button>
+          <div>
+            <el-button :disabled="!selectedRows.length || exporting || loading" @click="clearSelection">清空选择</el-button>
+            <el-button type="primary" :icon="Download" :disabled="!selectedRows.length || loading" :loading="exporting" @click="handleExport(true)">
+              导出所选（{{ selectedRows.length }} 条）
+            </el-button>
+            <el-button :disabled="loading || exporting || !total" @click="handleExport(false)">导出全部筛选结果</el-button>
+          </div>
         </div>
       </template>
 
+      <p class="selection-tip">勾选左侧复选框选择日志，支持跨页选择（单次最多 1000 条）。表头全选仅选择当前页；查询或重置会清空选择。</p>
       <el-table
+        ref="tableRef"
         v-loading="loading"
         :data="list"
+        row-key="id"
         border
         stripe
         size="small"
         empty-text="暂无出入库记录"
+        @selection-change="selectedRows = $event"
       >
+        <el-table-column type="selection" width="48" fixed="left" :reserve-selection="true" />
         <el-table-column label="类型" width="80" align="center">
           <template #default="{ row }">
             <el-tag :type="row.type === 'in' ? 'success' : 'warning'" effect="light">
@@ -136,10 +145,10 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { getChemicals } from '@/api/chemical'
-import { exportStockRecords, getStockRecords } from '@/api/stock'
+import { exportSelectedStockRecords, exportStockRecords, getStockRecords } from '@/api/stock'
 import { downloadBlob } from '@/utils/download'
 import { formatDateTime, formatWeight } from '@/utils/format'
 
@@ -151,6 +160,15 @@ const page = ref(1)
 const size = ref(10)
 const chemicals = ref([])
 const dateRange = ref([])
+const tableRef = ref()
+const selectedRows = ref([])
+let listRequest = 0
+let lastFilterKey = null
+
+function clearSelection() {
+  tableRef.value?.clearSelection()
+  selectedRows.value = []
+}
 
 const query = reactive({
   type: '',
@@ -177,15 +195,22 @@ function buildParams() {
 }
 
 async function fetchList() {
+  const params = buildParams()
+  const filterKey = JSON.stringify(params)
+  // 筛选范围变化时清空旧选择；单纯翻页或修改每页条数则保留。
+  if (lastFilterKey !== filterKey) clearSelection()
+  lastFilterKey = filterKey
+  const requestId = ++listRequest
   loading.value = true
   try {
-    const data = await getStockRecords({ ...buildParams(), page: page.value, size: size.value })
+    const data = await getStockRecords({ ...params, page: page.value, size: size.value })
+    if (requestId !== listRequest) return
     list.value = data.items || []
     total.value = data.total || 0
   } catch {
     // request.js 已提示
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 
@@ -199,11 +224,13 @@ async function fetchChemicals() {
 }
 
 function handleSearch() {
+  clearSelection()
   page.value = 1
   fetchList()
 }
 
 function handleReset() {
+  clearSelection()
   query.type = ''
   query.chemical_id = null
   query.keyword = ''
@@ -212,11 +239,27 @@ function handleReset() {
   fetchList()
 }
 
-async function handleExport() {
+async function handleExport(selectedOnly) {
+  if (exporting.value) return
+  const recordIds = selectedRows.value.map((row) => row.id)
+  if (selectedOnly && (!recordIds.length || recordIds.length > 1000)) {
+    ElMessage.warning('请选择 1–1000 条日志后导出')
+    return
+  }
+  const params = buildParams()
+  if (!selectedOnly) {
+    try {
+      await ElMessageBox.confirm('将导出当前筛选条件下的全部日志，包含其他分页。是否继续？', '导出范围确认', {
+        confirmButtonText: '导出全部筛选结果', cancelButtonText: '取消', type: 'warning'
+      })
+    } catch { return }
+  }
   if (exporting.value) return
   exporting.value = true
   try {
-    const response = await exportStockRecords(buildParams())
+    const response = selectedOnly
+      ? await exportSelectedStockRecords(recordIds)
+      : await exportStockRecords(params)
     const stamp = new Date().toISOString().slice(0, 10)
     downloadBlob(response, `出入库记录_${stamp}.xlsx`)
     ElMessage.success('导出已开始')
@@ -242,7 +285,11 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
+
+.selection-tip { margin: 0 0 12px; font-size: 12px; color: #606266; }
 
 .pagination {
   display: flex;
