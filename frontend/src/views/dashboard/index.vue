@@ -1,5 +1,6 @@
 <template>
   <div>
+    <DemoNotice class="dashboard-notice" />
     <el-card shadow="never">
       <template #header>
         <span>欢迎使用化学品智能管理系统</span>
@@ -45,6 +46,7 @@ import { computed } from 'vue'
 import { useUserStore } from '@/store/user'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import DemoNotice from '@/components/DemoNotice.vue'
 import FaceCapture from '@/components/FaceCapture.vue'
 
 const userStore = useUserStore()
@@ -54,6 +56,7 @@ function acceptVerification(result) { userStore.acceptSession(result); ElMessage
 </script>
 
 <style scoped>
+.dashboard-notice { margin-bottom: 12px; }
 .identity-card { margin-top: 20px; }
 .quick-actions { display: flex; gap: 12px; margin-top: 16px; }
 </style>

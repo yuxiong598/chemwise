@@ -1,5 +1,6 @@
 <template>
   <div class="login-page">
+    <DemoNotice />
     <el-card class="login-card" shadow="always">
       <h2 class="title">化学品智能管理系统</h2>
       <p class="subtitle">用户登录</p>
@@ -48,6 +49,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
+import DemoNotice from '@/components/DemoNotice.vue'
 import FaceCapture from '@/components/FaceCapture.vue'
 
 const router = useRouter()
@@ -99,16 +101,19 @@ async function handleLogin() {
 .login-page {
   box-sizing: border-box;
   min-height: 100vh;
-  padding: 48px clamp(24px, 12vw, 180px);
+  padding: 20px 24px 24px;
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 24px;
   background: #dedee2 url('@/assets/login-background.jpg') center / cover no-repeat;
 }
 
 .login-card {
   width: 440px;
   max-width: 100%;
+  margin-block: auto;
+  margin-inline-start: clamp(0px, calc(12vw - 24px), 156px);
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.94);
@@ -149,7 +154,8 @@ async function handleLogin() {
 .login-card :deep(.face-capture .actions) { flex-wrap: wrap; }
 
 @media (max-width: 768px) {
-  .login-page { justify-content: center; padding: 24px; background-position: 68% center; }
+  .login-page { background-position: 68% center; }
+  .login-card { align-self: center; margin-inline-start: 0; }
 }
 
 @media (max-width: 480px) {
