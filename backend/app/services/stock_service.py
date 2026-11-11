@@ -20,6 +20,8 @@ from app.models.chemical import Chemical
 from app.models.chemical_bottle import BottleStatus, ChemicalBottle
 from app.models.stock_record import StockRecordType
 from app.models.user import User
+from app.services import chemical_service
+from app.services.label_provider import valid_cas
 from app.schemas.bottle import BottleOut
 from app.schemas.stock import (
     StockCheckOut,
@@ -110,7 +112,17 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
 
     try:
         # 1. 锁定品种行（所有入库 / 出库都先锁品种，保证加锁顺序一致）
-        chemical = chemical_crud.get_chemical_for_update(db, body.chemical_id)
+        if body.new_chemical is not None:
+            data = body.new_chemical
+            chemical_service.get_category_or_404(db, data.category_id)
+            if data.cas_no and not valid_cas(data.cas_no):
+                raise _bad_request("请核对 CAS 号格式和校验位")
+            chemical_service._check_duplicate(db, data.cas_no, data.specification, data.purity)
+            chemical = Chemical(**data.model_dump(), stock=Decimal("0"))
+            db.add(chemical)
+            db.flush()
+        else:
+            chemical = chemical_crud.get_chemical_for_update(db, body.chemical_id)
         if chemical is None:
             raise _not_found("化学品不存在")
 

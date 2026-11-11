@@ -62,6 +62,9 @@ export const useUserStore = defineStore('user', {
 
     /** 清空登录状态 */
     resetState() {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith('stock_draft_') || key.startsWith('ocr_active_')) sessionStorage.removeItem(key)
+      }
       this.token = ''
       this.userInfo = null
       this.faceVerified = false

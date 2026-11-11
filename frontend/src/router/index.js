@@ -127,7 +127,7 @@ router.beforeEach(async (to) => {
   if (['Inbound', 'Outbound'].includes(to.name)) {
     try { await userStore.fetchUserInfo() }
     catch { return { path: '/dashboard' } }
-    if (!userStore.faceVerified) return { path: '/dashboard', query: { verify: '1' } }
+    // 页面可进入；页面内验证后才开放操作，后端继续强制校验。
   }
 
   return true

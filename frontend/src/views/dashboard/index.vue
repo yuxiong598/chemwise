@@ -34,8 +34,8 @@
         <FaceCapture v-else :key="userInfo.id" mode="verify" @success="acceptVerification" />
       </template>
       <div class="quick-actions">
-        <el-button v-if="userStore.isAdmin" type="primary" :disabled="!userStore.faceVerified" @click="router.push('/inbound')">化学品入库</el-button>
-        <el-button type="primary" :disabled="!userStore.faceVerified" @click="router.push('/outbound')">化学品出库</el-button>
+        <el-button v-if="userStore.isAdmin" type="primary" @click="router.push('/inbound')">化学品入库</el-button>
+        <el-button type="primary" @click="router.push('/outbound')">化学品出库</el-button>
       </div>
     </el-card>
   </div>

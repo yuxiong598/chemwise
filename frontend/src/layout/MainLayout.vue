@@ -7,12 +7,13 @@
         <span v-show="!collapsed" class="logo-text">化学品管理系统</span>
       </div>
 
-      <!-- router 模式：点击菜单项直接跳转到 index 对应的路由 -->
+      <!-- 导航完成后同步高亮；取消离开时仍高亮原页面 -->
       <el-menu
+        ref="menuRef"
         :default-active="route.path"
+        @select="navigateMenu"
         :collapse="collapsed"
         :collapse-transition="false"
-        router
         background-color="#001529"
         text-color="#bfcbd9"
         active-text-color="#409eff"
@@ -79,7 +80,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -106,6 +107,16 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const collapsed = ref(false)
+const menuRef = ref()
+let navigating = false
+async function navigateMenu(path) {
+  if (!navigating) {
+    navigating = true
+    try { await router.push(path) } finally { navigating = false }
+  }
+  await nextTick()
+  menuRef.value?.updateActiveIndex(route.path)
+}
 
 // 菜单里用到的图标，按路由 meta.icon 的名字取
 const icons = { HomeFilled, DataBoard, Download, Upload, Tickets, Setting, Box, Collection, UserFilled }
@@ -158,6 +169,10 @@ async function handleCommand(command) {
     })
   } catch {
     return // 点了取消
+  }
+  if (['Inbound', 'Outbound'].includes(route.name)) {
+    const failure = await router.push('/dashboard')
+    if (failure) return
   }
   userStore.logout()
   ElMessage.success('已退出登录')

@@ -23,7 +23,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { connectBalance, disconnectBalance, getBalanceSettings, getBalanceReading } from '@/api/balance'
 
-defineProps({ diagnostics: Boolean })
+const props = defineProps({ diagnostics: Boolean, initialManual: Boolean })
 const emit = defineEmits(['weight', 'automatic'])
 const connectionId = ref(null), connecting = ref(true), reading = ref(null), error = ref('')
 const manual = ref(false), locked = ref(false)
@@ -77,7 +77,7 @@ async function connect() {
   } catch (exc) { if (alive && version === epoch) error.value = message(exc) }
   finally { if (alive && version === epoch) connecting.value = false }
 }
-onMounted(connect)
+onMounted(() => props.initialManual ? useManual() : connect())
 onUnmounted(() => { alive = false; useManual() })
 defineExpose({ canProceed, useManual })
 </script>

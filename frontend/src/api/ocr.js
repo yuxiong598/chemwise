@@ -7,3 +7,5 @@ export const getActiveOcr = () => request.get('/ocr/active')
 export const getOcrImage = (id) => request.get(`/ocr/${id}/image`, { responseType: 'blob' })
 export const confirmOcr = (id, data) => request.post(`/ocr/${id}/confirm`, data)
 export const discardOcr = (id) => request.post(`/ocr/${id}/discard`)
+
+export const getOcrByRequest = (id) => request.get(`/ocr/by-request/${id}`)

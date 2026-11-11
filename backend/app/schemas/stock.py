@@ -5,10 +5,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.stock_record import StockRecordType
 from app.schemas.bottle import BottleOut
+from app.schemas.chemical import ChemicalCreate
 
 
 class StockRecordSelection(BaseModel):
@@ -21,7 +22,14 @@ class StockInRequest(BaseModel):
     """入库请求：称带瓶毛重、扫瓶号；库存按带瓶质量记录"""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    chemical_id: int = Field(gt=0, description="化学品 ID")
+    chemical_id: int | None = Field(default=None, gt=0, description="化学品 ID")
+    new_chemical: ChemicalCreate | None = None
+
+    @model_validator(mode="after")
+    def one_chemical(self):
+        if (self.chemical_id is None) == (self.new_chemical is None):
+            raise ValueError("请选择已有品种或新建品种其中一种")
+        return self
     bottle_no: str = Field(min_length=1, max_length=50, description="瓶身企业内码")
     gross_weight: Decimal = Field(
         gt=0, max_digits=10, decimal_places=4, description="本次称重带瓶毛重(g)"

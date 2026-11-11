@@ -1,4 +1,6 @@
 """标签识别：短请求提交、任务轮询和人工确认，路由保持同步。"""
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -32,6 +34,13 @@ def active(db: Session = Depends(get_db), actor: User = Depends(get_current_user
     record = db.scalar(select(OcrRecord).where(OcrRecord.operator_id == actor.id,
                        OcrRecord.status.in_(["queued", "processing", "pending"]))
                        .order_by(OcrRecord.id.desc()).limit(1))
+    return ocr_service.record_out(db, record) if record else None
+
+
+@router.get("/by-request/{request_id}", response_model=OcrOut | None, summary="恢复本次上传，避免刷新后重复识别")
+def by_request(request_id: UUID, db: Session = Depends(get_db), actor: User = Depends(get_current_user)):
+    record = db.scalar(select(OcrRecord).where(OcrRecord.operator_id == actor.id,
+                                              OcrRecord.request_id == str(request_id)))
     return ocr_service.record_out(db, record) if record else None
 
 
