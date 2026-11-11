@@ -40,6 +40,7 @@
       </el-form>
       <FaceCapture v-else mode="login" @success="acceptFaceLogin" />
     </el-card>
+    <SiteFooter />
   </div>
 </template>
 
@@ -50,6 +51,7 @@ import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import DemoNotice from '@/components/DemoNotice.vue'
+import SiteFooter from '@/components/SiteFooter.vue'
 import FaceCapture from '@/components/FaceCapture.vue'
 
 const router = useRouter()

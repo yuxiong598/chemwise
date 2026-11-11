@@ -73,6 +73,7 @@
       <el-main class="main">
         <router-view />
       </el-main>
+      <SiteFooter />
     </el-container>
   </el-container>
 </template>
@@ -98,6 +99,7 @@ import {
   UserFilled
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
+import SiteFooter from '@/components/SiteFooter.vue'
 
 const route = useRoute()
 const router = useRouter()
