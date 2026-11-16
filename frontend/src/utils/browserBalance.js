@@ -52,6 +52,11 @@ export class BrowserBalance {
     this.stopped = false; this.opened = false; this.reader = null; this.writer = null
     this.reading = { connected: false, weight_g: null, stable: false, usable: false, raw_line: '', error: '' }
   }
+  resetWeighing() {
+    this.samples = []; this.buffer = ''; this.received = null
+    this.decoder = new TextDecoder('utf-8')
+    this.reading = { connected: this.opened && !this.stopped, weight_g: null, stable: false, usable: false, raw_line: '', error: '等待本次称重的新读数' }
+  }
   publish() {
     if (this.stopped) return
     const age = this.received === null ? null : (this.clock() - this.received) / 1000
@@ -137,12 +142,12 @@ export class BrowserBalance {
   }
   fail(error) {
     this.reading = { ...this.reading, connected: false, stable: false, error: serialError(error) }
-    this.publish(); void this.close()
+    this.publish(); void this.close().catch(error => console.warn('天平串口关闭失败', error))
   }
   async dispose() {
     try { this.reader?.releaseLock() } catch { /* Already released. */ }
     try { this.writer?.releaseLock() } catch { /* Already released. */ }
-    if (this.opened) { try { await this.port.close() } catch { /* Device may be unplugged. */ } }
+    if (this.opened) await this.port.close()
     this.opened = false
   }
   close() {

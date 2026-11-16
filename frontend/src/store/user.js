@@ -5,6 +5,7 @@
 import { defineStore } from 'pinia'
 import { login as loginApi, getSession } from '@/api/auth'
 import { getToken, setToken, removeToken } from '@/utils/auth'
+import { balanceSession } from '@/utils/balanceSession'
 
 // 角色中文名
 export const ROLE_LABELS = {
@@ -62,6 +63,7 @@ export const useUserStore = defineStore('user', {
 
     /** 清空登录状态 */
     resetState() {
+      void balanceSession.disconnect().catch(error => console.warn('退出登录时释放天平失败', error))
       for (const key of Object.keys(sessionStorage)) {
         if (key.startsWith('stock_draft_') || key.startsWith('ocr_active_')) sessionStorage.removeItem(key)
       }
