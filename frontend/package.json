@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test tests/stock-workflow.test.mjs",
+    "test": "node --test tests/stock-workflow.test.mjs tests/browser-balance.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -53,7 +53,7 @@ services:
       FACE_COSINE_THRESHOLD: ${FACE_COSINE_THRESHOLD:-0.5}
       FACE_LOGIN_MARGIN: ${FACE_LOGIN_MARGIN:-0.08}
       BALANCE_TRANSPORT: agent
-      BALANCE_AGENT_TOKEN: ${BALANCE_AGENT_TOKEN:?请先生成 deploy/.env}
+      BALANCE_AGENT_TOKEN: ${BALANCE_AGENT_TOKEN:-}
       TZ: Asia/Shanghai
     volumes:
       - uploads:/app/uploads
