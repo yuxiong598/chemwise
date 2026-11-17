@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.chemical import CAS_PATTERN
+from app.schemas.chemical import CAS_PATTERN, HazardId
 
 
 class OcrSubmit(BaseModel):
@@ -45,6 +45,7 @@ class OcrConfirm(BaseModel):
     # 已有品种显式选择 ID；新建品种时传 category_id。
     chemical_id: int | None = Field(default=None, gt=0)
     category_id: int | None = Field(default=None, gt=0)
+    hazard_category_ids: list[HazardId] = Field(default_factory=list, max_length=100)
     min_stock: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
 
 

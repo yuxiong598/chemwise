@@ -1,0 +1,187 @@
+"""隔离的 SQLite 数据库验证真实事务，不连接开发/生产 MySQL。"""
+import asyncio
+import json
+import unittest
+from decimal import Decimal
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import DefaultClause, MetaData, create_engine, func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import Base
+from app.models import Chemical, ChemicalBottle, ChemicalCategory, User, UserRole, BottleStatus, StockRecord, ChemicalLoan
+from app.schemas.loan import BorrowRequest, ReturnRequest
+from app.services import loan_service, stock_service, chemical_service
+from app.api.deps import get_current_user, get_current_claims
+from app.api.v1.endpoints.stock import router as stock_router
+from app.core.database import get_db
+
+
+class LoanTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine('sqlite+pysqlite:///:memory:', connect_args={'check_same_thread': False}, poolclass=StaticPool)
+        metadata = MetaData()
+        for table in Base.metadata.sorted_tables:
+            cloned = table.to_metadata(metadata)
+            for column in cloned.columns:
+                if column.server_default is not None and 'ON UPDATE' in str(column.server_default.arg):
+                    column.server_default = DefaultClause(text('CURRENT_TIMESTAMP'))
+        metadata.create_all(self.engine)
+        self.db = Session(self.engine, autoflush=False)
+        category = ChemicalCategory(name='测试分类')
+        self.users = [User(username=role.value, password_hash='test', real_name=role.value, role=role) for role in UserRole]
+        self.db.add_all([category, *self.users]); self.db.flush()
+        self.chemical = Chemical(chinese_name='测试化学品', category_id=category.id, stock=Decimal('1200'), min_stock=0)
+        self.db.add(self.chemical); self.db.flush()
+        self.bottles = [ChemicalBottle(chemical_id=self.chemical.id, bottle_no=f'B{i}', tare_weight=Decimal('100'),
+                                       initial_weight=Decimal('600'), current_weight=Decimal('600')) for i in range(2)]
+        self.db.add_all(self.bottles); self.db.commit()
+
+    def tearDown(self):
+        self.db.close(); self.engine.dispose()
+
+    def borrow(self, bottle='B0', user=None, weight='600', request=None):
+        body = BorrowRequest(request_id=request or uuid4(), bottle_no=bottle, weight_before=Decimal(weight))
+        return loan_service.borrow(self.db, body, user or self.users[0])
+
+    def finish(self, loan, weight='580', user=None, empty=False):
+        return loan_service.return_loan(self.db, ReturnRequest(loan_id=loan.id, weight_after=Decimal(weight), is_empty=empty), user or self.users[0])
+
+    def test_borrow_is_durable_releases_other_bottles_and_preserves_inventory(self):
+        first = self.borrow()
+        with Session(self.engine) as another_terminal:
+            self.assertEqual(loan_service.list_loans(another_terminal).items[0].id, first.id)
+        self.db.expire_all()
+        self.assertEqual(loan_service.list_loans(self.db).total, 1)
+        self.assertEqual(self.db.get(ChemicalBottle, first.bottle_id).status, BottleStatus.BORROWED)
+        self.assertEqual(self.chemical.stock, Decimal('1200'))
+        self.assertEqual(stock_service.get_stock_check(self.db, self.chemical.id).diff, 0)
+        second = self.borrow('B1', self.users[1])
+        self.assertNotEqual(first.id, second.id)
+        with self.assertRaises(HTTPException) as caught: self.borrow()
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_all_roles_can_borrow_and_return_on_behalf(self):
+        for user in self.users:
+            loan = self.borrow(user=user)
+            returned = self.finish(loan, weight='600', user=self.users[-1])
+            self.assertEqual(returned.borrower_id, user.id)
+            self.assertEqual(returned.returned_by_id, self.users[-1].id)
+            self.assertEqual(returned.quantity, 0)
+            self.assertEqual(loan_service.list_loans(self.db).total, 0)
+
+    def test_return_settles_once_and_disappears_from_active_list(self):
+        request = uuid4()
+        loan = self.borrow(request=request)
+        self.assertEqual(self.borrow(request=request).id, loan.id)
+        result = self.finish(loan, user=self.users[1])
+        self.assertEqual(result.quantity, 20)
+        self.assertEqual(self.chemical.stock, Decimal('1180'))
+        record = self.db.get(StockRecord, result.stock_record_id)
+        self.assertEqual(record.operator_id, loan.borrower_id)
+        self.assertEqual(loan_service.list_loans(self.db).total, 0)
+        self.assertEqual(loan_service.list_loans(self.db, active_only=False).total, 1)
+        self.finish(loan, user=self.users[1])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(StockRecord)), 1)
+        new = self.borrow(weight='580')
+        self.finish(loan, user=self.users[1])
+        self.assertEqual(loan_service.list_loans(self.db).items[0].id, new.id)
+        self.assertEqual(self.chemical.stock, Decimal('1180'))
+
+    def test_empty_without_known_tare_can_be_explicitly_registered(self):
+        self.bottles[0].tare_weight = 0; self.db.commit()
+        loan = self.borrow()
+        result = self.finish(loan, weight='100', empty=True)
+        self.assertTrue(result.is_empty)
+        self.assertEqual(self.bottles[0].status, BottleStatus.EMPTY)
+        self.assertEqual(self.chemical.stock, Decimal('600'))
+        record = self.db.get(StockRecord, result.stock_record_id)
+        self.assertEqual(record.quantity, Decimal('500'))
+        self.assertEqual(record.residual_weight, Decimal('100'))
+        self.assertEqual(loan_service.list_loans(self.db).total, 0)
+
+    def test_invalid_return_and_failed_commit_preserve_pending_loan(self):
+        loan = self.borrow()
+        for weight in ['601', '99']:
+            with self.assertRaises(HTTPException): self.finish(loan, weight=weight)
+            self.assertEqual(loan_service.list_loans(self.db).total, 1)
+        with patch.object(self.db, 'commit', side_effect=RuntimeError('transaction failed')):
+            with self.assertRaises(RuntimeError): self.finish(loan)
+        self.assertEqual(loan_service.list_loans(self.db).total, 1)
+        self.assertEqual(self.bottles[0].status, BottleStatus.BORROWED)
+        self.assertEqual(self.chemical.stock, Decimal('1200'))
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(StockRecord)), 0)
+
+    def test_active_bottle_unique_constraint_and_delete_guard(self):
+        loan = self.borrow()
+        self.db.add(ChemicalLoan(request_id=str(uuid4()), chemical_id=self.chemical.id, bottle_id=loan.bottle_id,
+                                 active_bottle_id=loan.bottle_id, borrower_id=self.users[1].id, weight_before=Decimal('600')))
+        with self.assertRaises(IntegrityError): self.db.commit()
+        self.db.rollback()
+        with self.assertRaises(HTTPException): chemical_service.delete_chemical(self.db, self.chemical.id)
+        self.db.rollback()
+        self.assertEqual(loan_service.list_loans(self.db).total, 1)
+
+    def test_pagination_and_variety_filter(self):
+        self.borrow(); self.borrow('B1')
+        first = loan_service.list_loans(self.db, page=1, size=1)
+        second = loan_service.list_loans(self.db, page=2, size=1)
+        self.assertEqual(first.total, 2)
+        self.assertNotEqual(first.items[0].id, second.items[0].id)
+        self.assertEqual(loan_service.list_loans(self.db, chemical_id=999).total, 0)
+
+    def test_http_endpoints_allow_all_verified_roles_and_require_authentication(self):
+        app = FastAPI()
+        app.include_router(stock_router, prefix='/stock')
+
+        def database():
+            yield self.db
+
+        app.dependency_overrides[get_db] = database
+
+        async def request(method, path, body=None):
+            sent = []
+            consumed = False
+            payload = json.dumps(body).encode() if body is not None else b''
+            async def receive():
+                nonlocal consumed
+                if consumed:
+                    await asyncio.Event().wait()
+                consumed = True
+                return {'type': 'http.request', 'body': payload, 'more_body': False}
+            async def send(message):
+                sent.append(message)
+            await asyncio.wait_for(app({'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.4'}, 'http_version': '1.1', 'method': method,
+                       'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': b'',
+                       'headers': [(b'content-type', b'application/json')], 'server': ('test', 80), 'client': ('test', 1)}, receive, send), timeout=10)
+            status = next(message['status'] for message in sent if message['type'] == 'http.response.start')
+            data = b''.join(message.get('body', b'') for message in sent if message['type'] == 'http.response.body')
+            return status, json.loads(data)
+
+        for user in self.users:
+            app.dependency_overrides[get_current_user] = lambda: user
+            app.dependency_overrides[get_current_claims] = lambda: {'sub': str(user.id)}
+            with patch('app.services.face_service.is_verified', return_value=True):
+                status, loan = asyncio.run(request('POST', '/stock/borrow', {
+                    'request_id': str(uuid4()), 'bottle_no': 'B0', 'weight_before': 600}))
+                self.assertEqual(status, 201)
+                status, active = asyncio.run(request('GET', '/stock/loans'))
+                self.assertEqual(status, 200); self.assertEqual(active['total'], 1)
+                status, ended = asyncio.run(request('POST', '/stock/return', {'loan_id': loan['id'], 'weight_after': 600}))
+                self.assertEqual(status, 200); self.assertEqual(ended['status'], 'returned')
+        with patch('app.services.face_service.is_verified', return_value=False):
+            status, _ = asyncio.run(request('POST', '/stock/borrow', {
+                'request_id': str(uuid4()), 'bottle_no': 'B0', 'weight_before': 600}))
+            self.assertEqual(status, 403)
+        app.dependency_overrides.pop(get_current_user)
+        app.dependency_overrides.pop(get_current_claims)
+        status, _ = asyncio.run(request('GET', '/stock/loans'))
+        self.assertEqual(status, 401)
+
+
+if __name__ == '__main__':
+    unittest.main()

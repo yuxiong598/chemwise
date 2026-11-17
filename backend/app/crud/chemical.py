@@ -23,6 +23,7 @@ def get_chemical_for_update(db: Session, chemical_id: int) -> Chemical | None:
         select(Chemical)
         .where(Chemical.id == chemical_id, Chemical.is_deleted.is_(False))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return db.scalar(stmt)
 
@@ -35,6 +36,7 @@ def list_chemicals(
     keyword: str | None = None,
     category_id: int | None = None,
     low_stock: bool | None = None,
+    hazard_category_ids: list[int] | None = None,
 ) -> tuple[list[Chemical], int]:
     """分页查询，返回 (当前页数据, 总条数)"""
     conditions = [Chemical.is_deleted.is_(False)]
@@ -49,6 +51,10 @@ def list_chemicals(
         )
     if category_id is not None:
         conditions.append(Chemical.category_id == category_id)
+    if hazard_category_ids:
+        # 多选筛选按“任一命中”，使用 EXISTS，避免多标签导致分页结果重复。
+        from app.models.hazard_category import HazardCategory
+        conditions.append(Chemical.hazard_categories.any(HazardCategory.id.in_(hazard_category_ids)))
     if low_stock is True:
         conditions.append(Chemical.stock < Chemical.min_stock)
     elif low_stock is False:

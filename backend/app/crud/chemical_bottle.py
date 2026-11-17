@@ -14,7 +14,7 @@ def get_bottle_by_no(
     stmt = select(ChemicalBottle).where(ChemicalBottle.bottle_no == bottle_no)
     if for_update:
         # 入库时只需要锁瓶行，所属化学品已单独加锁，不在同一条语句里预加载
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     else:
         stmt = stmt.options(selectinload(ChemicalBottle.chemical))
     return db.scalar(stmt)

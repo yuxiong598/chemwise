@@ -12,9 +12,15 @@
           />
         </el-form-item>
 
-        <el-form-item label="分类">
+        <el-form-item label="种类分类">
           <el-select v-model="query.category_id" placeholder="全部分类" clearable style="width: 160px">
             <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="危险/管控分类">
+          <el-select v-model="query.hazard_category_ids" multiple clearable collapse-tags collapse-tags-tooltip placeholder="全部（多选任一匹配）" style="width: 240px">
+            <el-option v-for="item in hazardCategories" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
 
@@ -122,14 +128,20 @@
           </template>
         </el-table-column>
 
+        <el-table-column prop="cas_no" label="CAS 号" width="120" />
         <el-table-column label="化学品" min-width="180">
           <template #default="{ row }">
             <div class="chem-name">{{ row.chinese_name }}</div>
             <div v-if="row.english_name" class="chem-en">{{ row.english_name }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="cas_no" label="CAS 号" width="120" />
-        <el-table-column prop="category_name" label="分类" width="100" />
+        <el-table-column label="危险/管控分类" min-width="180">
+          <template #default="{ row }">
+            <div class="hazard-tags" v-if="row.hazard_categories?.length"><el-tag v-for="item in row.hazard_categories" :key="item.id" type="danger" size="small">{{ item.name }}</el-tag></div>
+            <span v-else class="chem-en">未标注</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="category_name" label="种类分类" width="100" />
         <el-table-column label="规格 / 纯度" width="130">
           <template #default="{ row }">
             {{ row.specification || '-' }} / {{ row.purity || '-' }}
@@ -150,7 +162,7 @@
         <el-table-column label="操作" width="140">
           <template #default="{ row }">
             <el-button v-if="userStore.isAdmin" link type="primary" @click="goInbound(row)">入库</el-button>
-            <el-button link type="primary" @click="goOutbound(row)">出库</el-button>
+            <el-button link type="primary" @click="goOutbound(row)">领用</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -176,6 +188,7 @@ import { ElMessage } from 'element-plus'
 import { Loading, Refresh, Search } from '@element-plus/icons-vue'
 import { getChemicals, getStockCheck, recalcStock } from '@/api/chemical'
 import { getCategories } from '@/api/category'
+import { getHazardCategories } from '@/api/hazardCategory'
 import { getChemicalBottles } from '@/api/bottle'
 import { useUserStore } from '@/store/user'
 import { formatDateTime, formatWeight } from '@/utils/format'
@@ -187,6 +200,7 @@ const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const categories = ref([])
+const hazardCategories = ref([])
 
 const bottleMap = reactive({})
 const bottleLoading = reactive({})
@@ -196,11 +210,13 @@ const recalcLoading = reactive({})
 
 const bottleStatusLabel = {
   in_stock: '在库',
+  borrowed: '领用中',
   empty: '已用完',
   scrapped: '已报废'
 }
 const bottleStatusType = {
   in_stock: 'success',
+  borrowed: 'danger',
   empty: 'info',
   scrapped: 'danger'
 }
@@ -210,6 +226,7 @@ const query = reactive({
   size: 10,
   keyword: '',
   category_id: null,
+  hazard_category_ids: [],
   low_stock: false
 })
 
@@ -219,6 +236,7 @@ async function fetchList() {
     const params = { page: query.page, size: query.size }
     if (query.keyword) params.keyword = query.keyword
     if (query.category_id) params.category_id = query.category_id
+    if (query.hazard_category_ids.length) params.hazard_category_ids = query.hazard_category_ids
     if (query.low_stock) params.low_stock = true
 
     const data = await getChemicals(params)
@@ -296,6 +314,7 @@ function handleSearch() {
 function handleReset() {
   query.keyword = ''
   query.category_id = null
+  query.hazard_category_ids = []
   query.low_stock = false
   query.page = 1
   fetchList()
@@ -306,16 +325,18 @@ function goInbound(row) {
 }
 
 function goOutbound(row) {
-  router.push({ path: '/outbound', query: { chemical_id: row.id } })
+  router.push({ path: '/borrow', query: { chemical_id: row.id } })
 }
 
 onMounted(() => {
   fetchCategories()
+  getHazardCategories().then(items => { hazardCategories.value = items }).catch(() => {})
   fetchList()
 })
 </script>
 
 <style scoped>
+.hazard-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .search-card {
   margin-bottom: 16px;
 }

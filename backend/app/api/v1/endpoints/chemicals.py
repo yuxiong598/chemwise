@@ -27,10 +27,12 @@ def list_chemicals(
     keyword: str | None = Query(None, max_length=100, description="关键字：中文名 / 英文名 / CAS 号"),
     category_id: int | None = Query(None, description="分类 ID"),
     low_stock: bool | None = Query(None, description="true 只看低库存，false 只看库存正常"),
+    hazard_category_ids: list[int] | None = Query(None, description='危险/管控分类，多选任一匹配'),
     db: Session = Depends(get_db),
 ):
     return chemical_service.list_chemicals(
-        db, page=page, size=size, keyword=keyword, category_id=category_id, low_stock=low_stock
+        db, page=page, size=size, keyword=keyword, category_id=category_id, low_stock=low_stock,
+        hazard_category_ids=hazard_category_ids
     )
 
 
@@ -53,7 +55,7 @@ def get_chemical(chemical_id: int, db: Session = Depends(get_db)):
 def list_bottles(
     chemical_id: int,
     bottle_status: BottleStatus | None = Query(
-        None, alias="status", description="按状态筛选：in_stock / empty / scrapped"
+        None, alias="status", description="按状态筛选：in_stock / borrowed / empty / scrapped"
     ),
     db: Session = Depends(get_db),
 ):

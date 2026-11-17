@@ -14,6 +14,7 @@ from app.api.v1.endpoints import (
     balance,
     faces,
     balance_agent,
+    hazard_categories,
 )
 
 api_router = APIRouter()
@@ -21,6 +22,7 @@ api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["认证"])
 api_router.include_router(users.router, prefix="/users", tags=["用户"])
 api_router.include_router(chemical_categories.router, prefix="/categories", tags=["化学品分类"])
+api_router.include_router(hazard_categories.router, prefix='/hazard-categories', tags=['危险/管控分类'])
 api_router.include_router(chemicals.router, prefix="/chemicals", tags=["化学品"])
 api_router.include_router(bottles.router, prefix="/bottles", tags=["试剂瓶"])
 api_router.include_router(stock.router, prefix="/stock", tags=["出入库"])

@@ -15,6 +15,8 @@ from app.models import User, UserRole  # noqa: F401  导入模型，确保 creat
 def create_tables() -> None:
     """根据 ORM 模型建表（只建不存在的表，不会修改已有表结构）"""
     Base.metadata.create_all(bind=engine)
+    from app.utils.migrate_loans import migrate_bottle_status
+    migrate_bottle_status()
 
 
 def create_init_admin() -> None:

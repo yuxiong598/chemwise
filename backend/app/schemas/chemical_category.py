@@ -3,7 +3,22 @@
 """
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Annotated
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class CategoryOrder(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    ordered_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=5000)
+    previous_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=5000)
+
+    @model_validator(mode='after')
+    def same_unique_ids(self):
+        if (len(set(self.ordered_ids)) != len(self.ordered_ids)
+                or len(set(self.previous_ids)) != len(self.previous_ids)
+                or set(self.ordered_ids) != set(self.previous_ids)):
+            raise ValueError('排序必须包含相同且不重复的分类 ID')
+        return self
 
 
 class CategoryCreate(BaseModel):

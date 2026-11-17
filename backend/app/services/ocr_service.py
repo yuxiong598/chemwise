@@ -135,9 +135,17 @@ def confirm(db, record_id, body, actor):
                                                   or review.cas_no != parsed.get("cas_suggestion")):
                 raise HTTPException(400, "名称或 CAS 已修改，原模型建议失效，请按人工修正重新确认")
         if body.chemical_id is not None:
+            if body.hazard_category_ids:
+                raise HTTPException(400, '匹配已有品种不能修改危险/管控分类，请由管理员编辑化学品信息')
             if body.category_id is not None:
                 raise HTTPException(400, "请选择已有品种或新建品种其中一种")
             chemical = chemical_service.get_chemical_or_404(db, body.chemical_id)
+            # CAS 可选，但名称始终必须与所选品种的完整中文名或英文名一致。
+            # 搜索命中或相同 CAS 都不能替代名称核对，避免选择无关试剂。
+            name = review.chinese_name.strip().lower()
+            names = {value.strip().lower() for value in (chemical.chinese_name, chemical.english_name) if value}
+            if name not in names:
+                raise HTTPException(400, "人工确认的名称与所选品种不一致，请核对完整中文名或英文名后重新选择")
             # 用户填写的规格/纯度不能与所选品种冲突，更不能默默覆盖主数据。
             for field, label in (("specification", "规格"), ("purity", "纯度"), ("cas_no", "CAS 号")):
                 value = getattr(review, field)
@@ -153,8 +161,8 @@ def confirm(db, record_id, body, actor):
             chemical_service._check_duplicate(db, review.cas_no, review.specification, review.purity)
             data = ChemicalCreate(chinese_name=review.chinese_name, cas_no=review.cas_no,
                                   specification=review.specification, purity=review.purity,
-                                  category_id=body.category_id, min_stock=body.min_stock, unit="g")
-            chemical = Chemical(**data.model_dump())
+                                  category_id=body.category_id, hazard_category_ids=body.hazard_category_ids, min_stock=body.min_stock, unit="g")
+            chemical = Chemical(**chemical_service.chemical_create_data(db, data))
             db.add(chemical)
             db.flush()
         record.chemical_id = chemical.id

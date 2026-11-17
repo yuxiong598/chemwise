@@ -20,8 +20,27 @@ from app.schemas.stock import (
     StockRecordSelection,
 )
 from app.services import stock_service
+from app.services import loan_service
+from app.schemas.loan import BorrowRequest, ReturnRequest, LoanOut, LoanPage
 
 router = APIRouter()
+
+
+@router.post('/borrow', response_model=LoanOut, status_code=201, summary='化学品领用（所有已验脸用户）')
+def borrow_chemical(body: BorrowRequest, db: Session = Depends(get_db), current_user: User = Depends(require_face_verified)):
+    return loan_service.borrow(db, body, current_user)
+
+
+@router.post('/return', response_model=LoanOut, summary='化学品归还（所有已验脸用户，可代还）')
+def return_chemical(body: ReturnRequest, db: Session = Depends(get_db), current_user: User = Depends(require_face_verified)):
+    return loan_service.return_loan(db, body, current_user)
+
+
+@router.get('/loans', response_model=LoanPage, summary='领用状态列表', dependencies=[Depends(get_current_user)])
+def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
+               chemical_id: int | None = Query(None, ge=1), active_only: bool = True,
+               db: Session = Depends(get_db)):
+    return loan_service.list_loans(db, page=page, size=size, chemical_id=chemical_id, active_only=active_only)
 
 
 @router.post(

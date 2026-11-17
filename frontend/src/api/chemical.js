@@ -5,7 +5,7 @@ import request from '@/utils/request'
 
 /** 化学品分页查询：page、size、keyword、category_id、low_stock */
 export function getChemicals(params) {
-  return request.get('/chemicals', { params })
+  return request.get('/chemicals', { params, paramsSerializer: { indexes: null } })
 }
 
 /** 化学品详情 */

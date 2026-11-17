@@ -38,10 +38,21 @@ const routes = [
         meta: { title: '化学品入库', icon: 'Download', adminOnly: true }
       },
       {
+        path: 'borrow',
+        name: 'Borrow',
+        component: () => import('@/views/borrow/index.vue'),
+        meta: { title: '化学品领用', icon: 'Upload' }
+      },
+      {
+        path: 'return',
+        name: 'Return',
+        component: () => import('@/views/return/index.vue'),
+        meta: { title: '化学品归还', icon: 'Download' }
+      },
+      {
         path: 'outbound',
-        name: 'Outbound',
-        component: () => import('@/views/outbound/index.vue'),
-        meta: { title: '化学品出库', icon: 'Upload' }
+        redirect: to => ({ path: '/borrow', query: to.query }),
+        meta: { hidden: true }
       },
       {
         path: 'records',
@@ -77,8 +88,20 @@ const routes = [
           {
             path: 'categories',
             name: 'CategoryList',
-            component: () => import('@/views/category/index.vue'),
-            meta: { title: '分类管理', icon: 'Collection', adminOnly: true }
+            redirect: '/system/categories/kinds',
+            meta: { title: '分类管理', icon: 'Collection', adminOnly: true },
+            children: [
+              {
+                path: 'kinds', name: 'ChemicalKindCategories',
+                component: () => import('@/views/category/index.vue'), props: { kind: 'kind' },
+                meta: { title: '化学品种类分类', icon: 'Collection', adminOnly: true }
+              },
+              {
+                path: 'hazards', name: 'ChemicalHazardCategories',
+                component: () => import('@/views/category/index.vue'), props: { kind: 'hazard' },
+                meta: { title: '化学品危险/管控分类', icon: 'Collection', adminOnly: true }
+              }
+            ]
           }
         ]
       }
@@ -124,7 +147,7 @@ router.beforeEach(async (to) => {
   }
 
   // 出入库前向后端确认本次登录已验脸；模板删除/重录后也会失效。
-  if (['Inbound', 'Outbound'].includes(to.name)) {
+  if (['Inbound', 'Borrow', 'Return'].includes(to.name)) {
     try { await userStore.fetchUserInfo() }
     catch { return { path: '/dashboard' } }
     // 页面可进入；页面内验证后才开放操作，后端继续强制校验。

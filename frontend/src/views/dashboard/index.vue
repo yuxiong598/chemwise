@@ -35,9 +35,11 @@
       </template>
       <div class="quick-actions">
         <el-button v-if="userStore.isAdmin" type="primary" @click="router.push('/inbound')">化学品入库</el-button>
-        <el-button type="primary" @click="router.push('/outbound')">化学品出库</el-button>
+        <el-button type="primary" @click="router.push('/borrow')">化学品领用</el-button>
+        <el-button type="success" @click="router.push('/return')">化学品归还</el-button>
       </div>
     </el-card>
+    <PendingChemicalLoans />
   </div>
 </template>
 
@@ -48,6 +50,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import DemoNotice from '@/components/DemoNotice.vue'
 import FaceCapture from '@/components/FaceCapture.vue'
+import PendingChemicalLoans from '@/components/PendingChemicalLoans.vue'
 
 const userStore = useUserStore()
 const userInfo = computed(() => userStore.userInfo)

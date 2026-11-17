@@ -45,18 +45,12 @@
         </el-col>
       </el-row>
 
-      <el-row :gutter="16">
-        <el-col :span="12">
-          <el-form-item label="规格" prop="specification">
-            <el-input v-model.trim="form.specification" maxlength="50" placeholder="如 500mL、500g" />
-          </el-form-item>
-        </el-col>
-        <el-col :span="12">
-          <el-form-item label="纯度" prop="purity">
-            <el-input v-model.trim="form.purity" maxlength="30" placeholder="如 AR、GR、CP" />
-          </el-form-item>
-        </el-col>
-      </el-row>
+      <ChemicalPropertyFields v-model:specification="form.specification" v-model:purity="form.purity" />
+      <el-form-item label="危险/管控分类">
+        <el-select v-model="form.hazard_category_ids" multiple clearable filterable placeholder="可多选，未核实可留空" style="width: 100%">
+          <el-option v-for="item in hazardCategories" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select>
+      </el-form-item>
 
       <el-row :gutter="16">
         <el-col :span="12">
@@ -90,10 +84,15 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createChemical, updateChemical } from '@/api/chemical'
 import { formatWeight } from '@/utils/format'
+import ChemicalPropertyFields from '@/components/ChemicalPropertyFields.vue'
+import { propertyError } from '@/utils/chemicalProperties'
+import { getHazardCategories } from '@/api/hazardCategory'
+const hazardCategories = ref([])
+onMounted(async () => { try { hazardCategories.value = await getHazardCategories() } catch { /* 请求层提示 */ } })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -112,6 +111,7 @@ const form = reactive({
   english_name: '',
   cas_no: '',
   category_id: null,
+  hazard_category_ids: [],
   specification: '',
   purity: '',
   unit: 'g',
@@ -134,6 +134,8 @@ function validateCas(rule, value, callback) {
 }
 
 const rules = {
+  specification: [{ validator: validateProperty, trigger: 'change' }],
+  purity: [{ validator: validateProperty, trigger: 'change' }],
   chinese_name: [
     { required: true, message: '请输入中文名', trigger: 'blur' },
     { max: 100, message: '最多 100 个字符', trigger: 'blur' }
@@ -143,6 +145,13 @@ const rules = {
   min_stock: [{ required: true, message: '请输入最低库存（带瓶）', trigger: 'blur' }]
 }
 
+function validateProperty(rule, value, callback) {
+  // 未修改的旧格式允许保留，编辑其他信息不会破坏历史数据。
+  if (props.chemical && value === props.chemical[rule.field]) return callback()
+  const error = propertyError(rule.field, value)
+  callback(error ? new Error(error) : undefined)
+}
+
 /** 打开弹窗时把行数据填进表单 */
 function fillForm() {
   const data = props.chemical
@@ -150,6 +159,7 @@ function fillForm() {
   form.english_name = data?.english_name || ''
   form.cas_no = data?.cas_no || ''
   form.category_id = data?.category_id ?? null
+  form.hazard_category_ids = [...(data?.hazard_category_ids || [])]
   form.specification = data?.specification || ''
   form.purity = data?.purity || ''
   form.unit = 'g'
@@ -176,6 +186,7 @@ async function handleSubmit() {
       english_name: form.english_name || null,
       cas_no: form.cas_no || null,
       category_id: form.category_id,
+      hazard_category_ids: [...form.hazard_category_ids],
       specification: form.specification || null,
       purity: form.purity || null,
       unit: 'g',

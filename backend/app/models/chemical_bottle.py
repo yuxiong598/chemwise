@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 class BottleStatus(str, enum.Enum):
     """试剂瓶状态"""
     IN_STOCK = "in_stock"    # 在库
+    BORROWED = "borrowed"    # 领用中，待归还结算
     EMPTY = "empty"          # 已用完（空瓶不复用）
     SCRAPPED = "scrapped"    # 已报废
 
@@ -51,7 +52,7 @@ class ChemicalBottle(Base):
         default=BottleStatus.IN_STOCK,
         server_default=BottleStatus.IN_STOCK.value,
         index=True,
-        comment="状态：in_stock 在库 / empty 已用完 / scrapped 已报废",
+        comment="状态：in_stock 在库 / borrowed 领用中 / empty 已用完 / scrapped 已报废",
     )
     remark: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="备注")
     created_at: Mapped[datetime] = mapped_column(

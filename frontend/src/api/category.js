@@ -8,6 +8,8 @@ export function getCategories() {
   return request.get('/categories')
 }
 
+export function reorderCategories(data) { return request.put('/categories/order', data) }
+
 /** 新增分类 */
 export function createCategory(data) {
   return request.post('/categories', data)

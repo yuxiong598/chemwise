@@ -58,6 +58,12 @@
         </el-table-column>
         <el-table-column prop="cas_no" label="CAS 号" width="110" />
         <el-table-column prop="category_name" label="分类" width="90" />
+        <el-table-column label="危险/管控分类" min-width="180">
+          <template #default="{ row }">
+            <el-space wrap v-if="row.hazard_categories?.length"><el-tag v-for="item in row.hazard_categories" :key="item.id" type="danger" size="small">{{ item.name }}</el-tag></el-space>
+            <span v-else>未标注</span>
+          </template>
+        </el-table-column>
         <el-table-column label="规格 / 纯度" width="120">
           <template #default="{ row }">
             {{ row.specification || '-' }} / {{ row.purity || '-' }}

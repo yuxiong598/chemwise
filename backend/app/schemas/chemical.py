@@ -3,8 +3,12 @@
 """
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.chemical_category import CategoryOut
+
+HazardId = Annotated[int, Field(gt=0)]
 
 # CAS 号格式：2~7 位数字-2 位数字-1 位校验位，如 64-17-5
 CAS_PATTERN = r"^\d{2,7}-\d{2}-\d$"
@@ -22,6 +26,7 @@ class ChemicalCreate(BaseModel):
     english_name: str | None = Field(default=None, max_length=200, description="英文名")
     cas_no: str | None = Field(default=None, max_length=30, pattern=CAS_PATTERN, description="CAS 号")
     category_id: int = Field(description="分类 ID")
+    hazard_category_ids: list[HazardId] = Field(default_factory=list, max_length=100)
     specification: str | None = Field(default=None, max_length=50, description="规格")
     purity: str | None = Field(default=None, max_length=30, description="纯度")
     unit: str = Field(min_length=1, max_length=20, description="单位")
@@ -45,6 +50,7 @@ class ChemicalUpdate(BaseModel):
     english_name: str | None = Field(default=None, max_length=200)
     cas_no: str | None = Field(default=None, max_length=30, pattern=CAS_PATTERN)
     category_id: int | None = None
+    hazard_category_ids: list[HazardId] | None = Field(default=None, max_length=100)
     specification: str | None = Field(default=None, max_length=50)
     purity: str | None = Field(default=None, max_length=30)
     unit: str | None = Field(default=None, min_length=1, max_length=20)
@@ -57,7 +63,7 @@ class ChemicalUpdate(BaseModel):
             return None
         return v
 
-    @field_validator("chinese_name", "category_id", "unit", "min_stock")
+    @field_validator("chinese_name", "category_id", "unit", "min_stock", "hazard_category_ids")
     @classmethod
     def not_null(cls, v):
         # 必填字段可以不传，但传了就不能是 null
@@ -75,6 +81,8 @@ class ChemicalOut(BaseModel):
     cas_no: str | None
     category_id: int
     category_name: str | None
+    hazard_category_ids: list[int] = Field(default_factory=list)
+    hazard_categories: list[CategoryOut] = Field(default_factory=list)
     specification: str | None
     purity: str | None
     unit: str

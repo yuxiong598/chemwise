@@ -7,10 +7,17 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.crud import chemical_category as category_crud
-from app.schemas.chemical_category import CategoryCreate, CategoryOut, CategoryUpdate
+from app.schemas.chemical_category import CategoryCreate, CategoryOut, CategoryUpdate, CategoryOrder
+from app.models.chemical_category import ChemicalCategory
+from app.services.category_order import reorder_categories
 from app.services import chemical_service
 
 router = APIRouter()
+
+
+@router.put('/order', response_model=list[CategoryOut], summary='拖拽调整种类分类顺序', dependencies=[Depends(require_admin)])
+def reorder(body: CategoryOrder, db: Session = Depends(get_db)):
+    return reorder_categories(db, ChemicalCategory, body)
 
 
 @router.get(

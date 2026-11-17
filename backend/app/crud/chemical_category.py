@@ -20,7 +20,10 @@ def list_categories(db: Session) -> list[ChemicalCategory]:
     return list(db.scalars(stmt))
 
 
-def create_category(db: Session, *, name: str, sort: int = 0) -> ChemicalCategory:
+def create_category(db: Session, *, name: str, sort: int | None = None) -> ChemicalCategory:
+    if sort is None:
+        from app.services.category_order import append_position
+        sort = append_position(db, ChemicalCategory)
     category = ChemicalCategory(name=name, sort=sort)
     db.add(category)
     db.commit()

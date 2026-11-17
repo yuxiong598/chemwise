@@ -8,12 +8,15 @@
       <el-tag v-else :type="canUseReading() ? 'success' : 'warning'">{{ canUseReading() ? '稳定' : '等待稳定读数' }}</el-tag>
     </div>
     <div class="actions">
+      <el-button v-if="diagnostics" type="primary" :loading="connecting" @click="connect(true)">选择天平并记住</el-button>
+      <template v-else>
       <el-button v-if="!manual && !locked" :disabled="!canUseReading()" @click="lockWeight">锁定此重量</el-button>
       <el-button v-if="locked" @click="resume">继续自动读取</el-button>
       <el-button v-if="!manual" @click="useManual">手工输入</el-button>
       <el-button v-if="!connecting && (!session || manual || error)" type="primary" @click="connect(needsChoice)">{{ needsChoice ? '选择天平并记住' : '连接默认天平' }}</el-button>
       <el-button v-if="!connecting && !needsChoice" @click="connect(true)">更换天平</el-button>
       <el-button v-if="session && !connecting" @click="disconnect">断开天平</el-button>
+      </template>
     </div>
     <el-alert v-if="error" type="warning" :title="error" :closable="false" show-icon />
     <p v-if="diagnostics && reading?.raw_line" class="detail">原始报文：{{ reading.raw_line }}</p>

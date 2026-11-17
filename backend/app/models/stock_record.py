@@ -46,7 +46,7 @@ class StockRecord(Base):
         comment="类型：in 入库 / out 出库",
     )
     quantity: Mapped[Decimal] = mapped_column(
-        Numeric(10, 4), comment="入库带瓶质量 / 出库带瓶差值(g)，必须 > 0"
+        Numeric(10, 4), comment="入库带瓶质量 / 出库带瓶差值(g)，未使用归还可为 0"
     )
     # 未登记损耗 = 瓶记录毛重 - 实际出库前毛重；正数表示损耗，负数表示瓶变重（吸潮等）
     loss_weight: Mapped[Decimal] = mapped_column(

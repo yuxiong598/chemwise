@@ -118,7 +118,7 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
             if data.cas_no and not valid_cas(data.cas_no):
                 raise _bad_request("请核对 CAS 号格式和校验位")
             chemical_service._check_duplicate(db, data.cas_no, data.specification, data.purity)
-            chemical = Chemical(**data.model_dump(), stock=Decimal("0"))
+            chemical = Chemical(**chemical_service.chemical_create_data(db, data), stock=Decimal("0"))
             db.add(chemical)
             db.flush()
         else:
@@ -228,6 +228,8 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
 
         if bottle.status == BottleStatus.SCRAPPED:
             raise _bad_request("该瓶已报废，不能出库")
+        if bottle.status == BottleStatus.BORROWED:
+            raise _bad_request("该瓶领用中，请通过化学品归还模块结算")
         if bottle.status != BottleStatus.IN_STOCK:
             raise _bad_request("该瓶已用完，不能出库")
 
@@ -312,10 +314,10 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
 # ==================== 库存对账 / 重算 ====================
 
 def _bottle_stock_sum(db: Session, chemical_id: int) -> Decimal:
-    """按在库瓶的带瓶毛重汇总"""
+    """在库及领用中瓶的账面毛重汇总，领用中用量尚待归还结算。"""
     stmt = select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0)).where(
         ChemicalBottle.chemical_id == chemical_id,
-        ChemicalBottle.status == BottleStatus.IN_STOCK,
+        ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
     )
     return db.scalar(stmt) or Decimal("0")
 

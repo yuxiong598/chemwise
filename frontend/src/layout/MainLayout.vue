@@ -18,25 +18,7 @@
         text-color="#bfcbd9"
         active-text-color="#409eff"
       >
-        <template v-for="item in menuList" :key="item.path">
-          <!-- 有子菜单的分组（如系统管理） -->
-          <el-sub-menu v-if="item.children && item.children.length" :index="item.path">
-            <template #title>
-              <el-icon><component :is="icons[item.icon]" /></el-icon>
-              <span>{{ item.title }}</span>
-            </template>
-            <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
-              <el-icon><component :is="icons[child.icon]" /></el-icon>
-              <template #title>{{ child.title }}</template>
-            </el-menu-item>
-          </el-sub-menu>
-
-          <!-- 普通菜单项 -->
-          <el-menu-item v-else :index="item.path">
-            <el-icon><component :is="icons[item.icon]" /></el-icon>
-            <template #title>{{ item.title }}</template>
-          </el-menu-item>
-        </template>
+        <SidebarMenuItem v-for="item in menuList" :key="item.path" :item="item" :icons="icons" />
       </el-menu>
     </el-aside>
 
@@ -101,6 +83,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import SiteFooter from '@/components/SiteFooter.vue'
+import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -126,30 +109,15 @@ const menuList = computed(() => {
   const layoutRoute = router.options.routes.find((r) => r.path === '/')
   const children = layoutRoute?.children || []
 
-  return children
-    .filter((child) => !child.meta?.adminOnly || userStore.isAdmin)
-    .map((child) => {
-      // 有 children 的路由渲染成 el-sub-menu
-      if (child.children?.length) {
-        return {
-          path: `/${child.path}`,
-          title: child.meta?.title,
-          icon: child.meta?.icon,
-          children: child.children
-            .filter((sub) => !sub.meta?.adminOnly || userStore.isAdmin)
-            .map((sub) => ({
-              path: `/${child.path}/${sub.path}`,
-              title: sub.meta?.title,
-              icon: sub.meta?.icon
-            }))
-        }
-      }
-      return {
-        path: `/${child.path}`,
-        title: child.meta?.title,
-        icon: child.meta?.icon
-      }
-    })
+  function buildMenu(routes, parent = '') {
+    return routes.filter(child => !child.meta?.hidden && (!child.meta?.adminOnly || userStore.isAdmin))
+      .map(child => {
+        const path = `${parent}/${child.path}`
+        return { path, title: child.meta?.title, icon: child.meta?.icon,
+          children: child.children?.length ? buildMenu(child.children, path) : undefined }
+      })
+  }
+  return buildMenu(children)
 })
 
 // 面包屑：取当前匹配到的路由里带 title 的部分（首页 / 系统管理 / 化学品信息）
@@ -170,7 +138,7 @@ async function handleCommand(command) {
   } catch {
     return // 点了取消
   }
-  if (['Inbound', 'Outbound'].includes(route.name)) {
+  if (['Inbound', 'Borrow', 'Return'].includes(route.name)) {
     const failure = await router.push('/dashboard')
     if (failure) return
   }

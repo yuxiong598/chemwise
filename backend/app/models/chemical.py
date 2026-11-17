@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.chemical_category import ChemicalCategory
+from app.models.hazard_category import HazardCategory, chemical_hazard
 
 if TYPE_CHECKING:
     # 仅用于类型标注；运行时由 SQLAlchemy 按类名解析，避免循环导入
@@ -38,7 +39,7 @@ class Chemical(Base):
     unit: Mapped[str] = mapped_column(
         String(20), default="g", server_default="g", comment="库存单位，当前统一为 g"
     )
-    # 带瓶总库存 = 所有在库瓶当前毛重之和；皮重只作参考净量，不参与库存计算
+    # 带瓶账面库存 = 在库及领用中瓶的上次结算毛重之和；领用中的实际消耗待归还结算。
     stock: Mapped[Decimal] = mapped_column(
         Numeric(10, 4), default=Decimal("0"), server_default="0", comment="当前带瓶总库存(g)"
     )
@@ -60,6 +61,12 @@ class Chemical(Base):
 
     # 多对一：所属分类（只读关联，用于返回分类名）
     category: Mapped[ChemicalCategory] = relationship()
+    hazard_categories: Mapped[list[HazardCategory]] = relationship(
+        secondary=chemical_hazard, lazy='selectin', order_by=(HazardCategory.sort, HazardCategory.id))
+
+    @property
+    def hazard_category_ids(self) -> list[int]:
+        return [category.id for category in self.hazard_categories]
 
     # 一对多：该品种下的所有瓶；查询台账时用 selectinload 预加载
     bottles: Mapped[list["ChemicalBottle"]] = relationship(back_populates="chemical")

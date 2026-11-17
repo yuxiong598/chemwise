@@ -3,6 +3,18 @@
  */
 import request from '@/utils/request'
 
+export function borrowChemical(data) {
+  return request.post('/stock/borrow', data)
+}
+
+export function returnChemical(data) {
+  return request.post('/stock/return', data)
+}
+
+export function getChemicalLoans(params) {
+  return request.get('/stock/loans', { params })
+}
+
 /** 入库（仅管理员） */
 export function stockIn(data) {
   return request.post('/stock/in', data)

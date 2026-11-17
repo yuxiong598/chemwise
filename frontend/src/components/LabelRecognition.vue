@@ -37,32 +37,36 @@
         <el-tag v-if="manualMode">人工输入，无需上传图片</el-tag>
         <el-tag v-else-if="job.status === 'pending'">识别完成，待人工确认</el-tag>
         <el-button v-if="!manualMode" @click="correcting = true">人工纠错</el-button>
-        <el-button :disabled="!review.chinese_name || candidateLoading || confirming" :loading="candidateLoading" @click="findCandidates">按名称查找已有品种</el-button>
       </div>
       <p v-if="job?.parsed_result?.warning" class="tip">{{ job.parsed_result.warning }}</p>
       <el-form label-width="110px" :disabled="confirming || submitting" @submit.prevent>
-        <el-form-item label="名称" :required="matchMode === 'new'"><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对化学品名称" @input="nameChanged" /></el-form-item>
+        <el-form-item label="名称" required><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对完整中文名或英文名" @input="nameChanged" /></el-form-item>
         <el-form-item :label="manualMode ? 'CAS 号（选填）' : 'CAS 建议/修正'"><el-input v-model.trim="review.cas_no" :disabled="!manualMode && !correcting" maxlength="30" placeholder="不确定可留空" @input="casChanged" /></el-form-item>
         <el-form-item v-if="review.cas_no" label="CAS 核对"><el-checkbox v-model="review.cas_reviewed">我已人工核对该 CAS 号，确认用于当前名称</el-checkbox></el-form-item>
-        <el-form-item label="规格（人工）"><el-input v-model.trim="review.specification" maxlength="50" placeholder="选填，不确定可留空" /></el-form-item>
-        <el-form-item label="纯度（人工）"><el-input v-model.trim="review.purity" maxlength="30" placeholder="选填，不确定可留空" /></el-form-item>
+        <ChemicalPropertyFields v-model:specification="review.specification" v-model:purity="review.purity" specification-label="规格（人工）" purity-label="纯度（人工）" />
         <el-form-item label="品种处理">
           <el-radio-group v-model="matchMode"><el-radio value="existing">匹配已有品种</el-radio><el-radio v-if="allowCreate" value="new">新建品种</el-radio></el-radio-group>
         </el-form-item>
         <el-form-item v-if="matchMode === 'existing'" label="选择品种" required>
-          <el-select v-model="chemicalId" filterable clearable remote :remote-method="searchCandidates" placeholder="按中文名 / 英文名 / CAS 搜索" style="width: 100%">
+          <el-select v-model="chemicalId" filterable clearable remote remote-show-suffix :reserve-keyword="false"
+            :remote-method="searchCandidates" :loading="candidateLoading" :no-data-text="candidateError || '未找到品种，请更换关键词'"
+            no-match-text="未找到品种，请更换关键词" placeholder="输入中文名 / 英文名 / CAS 搜索并选择" style="width: 100%"
+            @visible-change="openCandidates">
             <el-option v-for="item in candidates" :key="item.id" :value="item.id" :label="[item.chinese_name, item.cas_no, item.specification, item.purity].filter(Boolean).join(' / ')" />
           </el-select>
-          <p class="tip">匹配已有品种不会修改原资料；如实际规格不同，入库时请新建品种。出库只能选择已有品种。</p>
+          <p v-if="candidateError" class="search-error" role="alert">{{ candidateError }}</p>
+          <p v-else-if="candidateTotal > 100" class="tip">找到 {{ candidateTotal }} 个品种，当前显示前 100 个，请输入更具体的关键词。</p>
+          <p class="tip">匹配已有品种不会修改原资料；如实际规格不同，入库时请新建品种。领用和归还只能选择已有品种。</p>
         </el-form-item>
         <template v-else>
           <el-form-item label="分类" required><el-select v-model="categoryId" style="width: 100%"><el-option v-for="item in categories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
+          <el-form-item label="危险/管控分类"><el-select v-model="hazardCategoryIds" multiple clearable filterable placeholder="可多选，未核实可留空" style="width: 100%"><el-option v-for="item in hazardCategories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
           <el-form-item label="最低带瓶库存"><el-input-number v-model="minStock" :min="0" :max="999999" :precision="2" /><span class="tip">g</span></el-form-item>
         </template>
         <el-form-item><el-button type="success" :loading="confirming" :disabled="submitting || candidateLoading || manualConfirmed" @click="confirmInformation">{{ manualConfirmed ? '已确认' : '确认信息' }}</el-button></el-form-item>
       </el-form>
     </template>
-    <el-alert v-if="job?.status === 'confirmed' || manualConfirmed" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
+    <el-alert v-if="(job?.status === 'confirmed' || manualConfirmed) && props.initialChemical && !chemicalReviewError(review, props.initialChemical)" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
   </div>
 </template>
 
@@ -74,10 +78,14 @@ import { getCategories } from '@/api/category'
 import { confirmOcr, discardOcr, getOcrByRequest, getOcr, getOcrConfig, submitOcr } from '@/api/ocr'
 import { draftKey, readDraft, loadDraftImage, saveDraftImage, deleteDraftImage } from '@/utils/stockDraft'
 import { cameraErrorMessage, captureFrame, newRequestId, stopStream } from '@/utils/labelCapture'
+import ChemicalPropertyFields from '@/components/ChemicalPropertyFields.vue'
+import { propertyError } from '@/utils/chemicalProperties'
+import { chemicalReviewError } from '@/utils/chemicalIdentity'
+import { getHazardCategories } from '@/api/hazardCategory'
 
-const props = defineProps({ allowCreate: { type: Boolean, default: false }, initialChemical: { type: Object, default: null } })
+const props = defineProps({ allowCreate: { type: Boolean, default: false }, initialChemical: { type: Object, default: null }, draftMode: { type: String, default: '' } })
 const emit = defineEmits(['picked', 'clear'])
-const storageKey = `${draftKey(props.allowCreate ? 'inbound' : 'outbound')}_recognition`
+const storageKey = `${draftKey(props.draftMode || (props.allowCreate ? 'inbound' : 'outbound'))}_recognition`
 const enabled = ref(false), initializing = ref(true), submitting = ref(false), confirming = ref(false), candidateLoading = ref(false)
 const manualMode = ref(false), manualConfirmed = ref(false)
 const job = ref(null), error = ref(''), pollPaused = ref(false), correcting = ref(false)
@@ -85,12 +93,14 @@ const imageData = ref(''), previewUrl = ref(''), fileInput = ref(), nameInput = 
 const cameraVideo = ref(), cameraOpen = ref(false), cameraStarting = ref(false), cameraReady = ref(false)
 const cameraDevices = ref([]), cameraId = ref('')
 const candidates = ref([]), categories = ref([]), matchMode = ref('existing'), chemicalId = ref(null), categoryId = ref(null), minStock = ref(0)
+const hazardCategories = ref([]), hazardCategoryIds = ref([])
+const candidateError = ref(''), candidateTotal = ref(0)
 const review = reactive({ chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
 const busy = computed(() => initializing.value || submitting.value || confirming.value || ['queued', 'processing'].includes(job.value?.status))
 function invalidateManualConfirmation() {
   if (!initializing.value && manualConfirmed.value) { manualConfirmed.value = false; emit('clear') }
 }
-watch(() => [review.chinese_name, review.cas_no, review.specification, review.purity, review.cas_reviewed, matchMode.value, chemicalId.value, categoryId.value, minStock.value], () => {
+watch(() => [review.chinese_name, review.cas_no, review.specification, review.purity, review.cas_reviewed, matchMode.value, chemicalId.value, categoryId.value, minStock.value, ...hazardCategoryIds.value], () => {
   invalidateManualConfirmation()
 }, { flush: 'sync' })
 // 切换模式或图片时递增版本，阻止旧初始化、轮询和上传结果覆盖新表单。
@@ -116,7 +126,7 @@ function cancelInBackground(record) {
 function resetWork() {
   const previous = job.value
   epoch++; candidateRequest++; stopPolling(); closeCamera()
-  job.value = null; initializing.value = false; submitting.value = false; candidateLoading.value = false
+  job.value = null; initializing.value = false; submitting.value = false; candidateLoading.value = false; candidateError.value = ''
   manualConfirmed.value = false; pollPaused.value = false; error.value = ''
   sessionStorage.removeItem(storageKey)
   cancelInBackground(previous)
@@ -125,10 +135,11 @@ function resetWork() {
 function nameChanged() {
   invalidateManualConfirmation()
   review.cas_no = ''; review.cas_source = 'none'; review.cas_reviewed = false
-  chemicalId.value = null; candidates.value = []; candidateRequest++; candidateLoading.value = false
+  chemicalId.value = null; candidates.value = []; candidateRequest++; candidateLoading.value = false; candidateError.value = ''; candidateTotal.value = 0
 }
 function casChanged() { invalidateManualConfirmation(); review.cas_source = review.cas_no ? 'manual' : 'none'; review.cas_reviewed = false }
 function loadReview() {
+  hazardCategoryIds.value = []
   const parsed = job.value.parsed_result || {}
   Object.assign(review, { chinese_name: parsed.chinese_name || '', cas_no: parsed.cas_suggestion || '', specification: '', purity: '', cas_source: parsed.cas_suggestion ? 'model' : 'none', cas_reviewed: false })
   correcting.value = job.value.status === 'failed'
@@ -136,15 +147,22 @@ function loadReview() {
   if (review.chinese_name) findCandidates()
 }
 function searchCandidates(keyword) { return findCandidates(keyword) }
+function openCandidates(visible) {
+  if (visible && !candidateLoading.value && (!candidates.value.length || candidateError.value)) return findCandidates()
+}
 async function findCandidates(keyword = review.chinese_name) {
   if (typeof keyword !== 'string') keyword = review.chinese_name
   if (confirming.value) return
   const version = ++candidateRequest
-  candidateLoading.value = true
+  keyword = keyword.trim().slice(0, 100)
+  candidateLoading.value = true; candidateError.value = ''; candidates.value = []; candidateTotal.value = 0
   try {
     const data = await getChemicals({ page: 1, size: 100, keyword })
-    if (version === candidateRequest && alive) { candidates.value = data.items; chemicalId.value = null }
-  } catch { /* 请求层统一提示 */ }
+    // Searching must not clear a selection (the select may issue an empty query after picking).
+    if (version === candidateRequest && alive) { candidates.value = data.items; candidateTotal.value = data.total ?? data.items.length }
+  } catch (exc) {
+    if (version === candidateRequest && alive) candidateError.value = message(exc)
+  }
   finally { if (version === candidateRequest) candidateLoading.value = false }
 }
 async function poll() {
@@ -254,6 +272,7 @@ function useManual() {
   if (fileInput.value) fileInput.value.value = ''
   Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
   chemicalId.value = null; matchMode.value = 'existing'; emit('clear')
+  hazardCategoryIds.value = []
   findCandidates('')
   nextTick(() => nameInput.value?.focus())
 }
@@ -264,27 +283,31 @@ function returnToRecognition() {
 }
 async function confirmInformation() {
   if (confirming.value || submitting.value || candidateLoading.value || (manualMode.value && manualConfirmed.value)) return
-  if ((matchMode.value === 'new' && !review.chinese_name) || (review.cas_no && !review.cas_reviewed)) { ElMessage.warning('请填写名称，并核对 CAS 号或将其清空'); return }
+  for (const field of ['specification', 'purity']) {
+    const validationError = propertyError(field, review[field])
+    if (validationError) { ElMessage.warning(validationError); return }
+  }
+  if (!review.chinese_name.trim() || (review.cas_no && !review.cas_reviewed)) { ElMessage.warning('请填写名称，并核对 CAS 号或将其清空'); return }
   if ((matchMode.value === 'existing' && !chemicalId.value) || (matchMode.value === 'new' && (!props.allowCreate || !categoryId.value))) { ElMessage.warning('请选择已有品种或新建品种的分类'); return }
   confirming.value = true; error.value = ''
   closeCamera()
   try {
     let chemical
+    if (matchMode.value === 'existing') {
+      chemical = await getChemical(chemicalId.value)
+      const mismatch = chemicalReviewError(review, chemical)
+      if (mismatch) { error.value = mismatch; return }
+    }
     if (matchMode.value === 'new') {
       const newChemical = { chinese_name: review.chinese_name, cas_no: review.cas_no || null,
         specification: review.specification || null, purity: review.purity || null,
-        category_id: categoryId.value, min_stock: minStock.value, unit: 'g' }
+        category_id: categoryId.value, hazard_category_ids: [...hazardCategoryIds.value], min_stock: minStock.value, unit: 'g' }
       chemical = { ...newChemical, id: 'draft', stock: 0,
         category_name: categories.value.find((item) => item.id === categoryId.value)?.name,
+        hazard_categories: hazardCategories.value.filter(item => hazardCategoryIds.value.includes(item.id)),
         new_chemical: newChemical }
       manualConfirmed.value = true
     } else if (manualMode.value) {
-      if (matchMode.value === 'existing') {
-        chemical = await getChemical(chemicalId.value)
-        for (const [field, label] of [['cas_no', 'CAS 号'], ['specification', '规格'], ['purity', '纯度']]) {
-          if (review[field] && review[field] !== chemical[field]) { error.value = `人工填写的${label}与所选品种不一致，请重新选择品种`; return }
-        }
-      }
       manualConfirmed.value = true
     } else {
       if (!job.value || !['pending', 'failed'].includes(job.value.status)) return
@@ -305,8 +328,9 @@ function clearLocal() {
   job.value = null; imageData.value = ''; requestId = null; setPreview('')
   manualMode.value = false; manualConfirmed.value = false; correcting.value = false
   initializing.value = false; submitting.value = false; candidateLoading.value = false
-  pollPaused.value = false; error.value = ''; candidates.value = []; chemicalId.value = null
+  pollPaused.value = false; error.value = ''; candidates.value = []; chemicalId.value = null; candidateError.value = ''; candidateTotal.value = 0
   categoryId.value = null; minStock.value = 0; matchMode.value = 'existing'
+  hazardCategoryIds.value = []
   Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
   if (fileInput.value) fileInput.value.value = ''
   sessionStorage.removeItem(storageKey)
@@ -328,7 +352,8 @@ async function cancel() {
 function reselect() { useManual() }
 
 defineExpose({
-  canProceed: () => !initializing.value && !submitting.value && !confirming.value && !cameraOpen.value && !cameraStarting.value && !!props.initialChemical,
+  canProceed: () => !initializing.value && !submitting.value && !confirming.value && !cameraOpen.value && !cameraStarting.value && !!props.initialChemical
+    && ((!manualMode.value && !job.value) || !chemicalReviewError(review, props.initialChemical)),
   cancel, clearLocal, reselect,
   isConfirming: () => confirming.value,
   hasWork: () => !!(imageData.value || job.value || manualMode.value || cameraOpen.value || submitting.value)
@@ -336,6 +361,7 @@ defineExpose({
 watch(() => ({ job: job.value, manualMode: manualMode.value, manualConfirmed: manualConfirmed.value,
   correcting: correcting.value, review: { ...review }, candidates: candidates.value,
   matchMode: matchMode.value, chemicalId: chemicalId.value, categoryId: categoryId.value,
+  hazardCategoryIds: [...hazardCategoryIds.value],
   minStock: minStock.value, initializing: initializing.value, requestId, uploading: submitting.value, hasImage: !!imageData.value }), (state) => {
   if (!initializing.value && alive) sessionStorage.setItem(storageKey, JSON.stringify(state))
 }, { deep: true, flush: 'sync' })
@@ -356,6 +382,7 @@ async function initializeRecognition(restore = true) {
       correcting.value = saved.correcting; Object.assign(review, saved.review)
       candidates.value = saved.candidates || []; matchMode.value = saved.matchMode || 'existing'
       chemicalId.value = saved.chemicalId; categoryId.value = saved.categoryId
+      hazardCategoryIds.value = saved.hazardCategoryIds || []
       minStock.value = saved.minStock || 0; requestId = saved.requestId
       if (saved.hasImage) {
         const dataUrl = await loadDraftImage(storageKey)
@@ -371,6 +398,10 @@ async function initializeRecognition(restore = true) {
         if (['queued', 'processing'].includes(job.value.status)) poll()
         // Preserve manual corrections when refreshing an already completed OCR job.
       }
+      if (props.initialChemical && (manualConfirmed.value || job.value?.status === 'confirmed')) {
+        const mismatch = chemicalReviewError(review, props.initialChemical)
+        if (mismatch) { manualConfirmed.value = false; error.value = mismatch; emit('clear') }
+      }
     }
   } catch (exc) { if (current(version)) error.value = message(exc) }
   finally { if (current(version)) initializing.value = false }
@@ -378,6 +409,7 @@ async function initializeRecognition(restore = true) {
 
 onMounted(() => {
   if (props.allowCreate) getCategories().then((data) => { if (alive) categories.value = data }).catch(() => {})
+  if (props.allowCreate) getHazardCategories().then((data) => { if (alive) hazardCategories.value = data }).catch(() => {})
   initializeRecognition()
 })
 onUnmounted(() => { alive = false; epoch++; stopPolling(); closeCamera(); setPreview('') })
@@ -388,6 +420,7 @@ onUnmounted(() => { alive = false; epoch++; stopPolling(); closeCamera(); setPre
 .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
 .file-label { display: block; margin-bottom: 6px; font-size: 13px; }
 .tip { color: #606266; font-size: 12px; line-height: 1.6; }
+.search-error { color: #f56c6c; font-size: 12px; }
 .preview { display: block; width: 100%; height: 200px; margin-bottom: 16px; background: #f5f7fa; }
 .camera-panel { margin: 16px 0; padding: 12px; background: #f5f7fa; border-radius: 6px; }
 .camera-video { display: block; width: 100%; max-height: 340px; object-fit: contain; background: #111; }
