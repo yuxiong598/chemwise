@@ -9,6 +9,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from app.services.camera_image import validate_camera_jpeg
+
 MODEL_DIR = Path(__file__).resolve().parents[2] / 'face_models'
 os.environ.setdefault('OPENCV_IO_MAX_IMAGE_PIXELS', '3686400')
 MODELS = {
@@ -22,29 +24,7 @@ def decode_photo(encoded):
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error):
         raise HTTPException(400, '照片编码无效，请重新拍摄') from None
-    if not 32 <= len(raw) <= 2 * 1024 * 1024 or not raw.startswith(b'\xff\xd8\xff'):
-        raise HTTPException(400, '请使用摄像头拍摄不超过 2 MB 的 JPEG 照片')
-    # 解码前检查 JPEG 尺寸，防止压缩小文件携带过大图像。
-    index, size = 2, None
-    while index + 4 < len(raw):
-        if raw[index] != 255:
-            break
-        while index < len(raw) and raw[index] == 255:
-            index += 1
-        if index >= len(raw):
-            break
-        marker = raw[index]; index += 1
-        if marker in (0xDA, 0xD9):
-            break
-        length = int.from_bytes(raw[index:index + 2], 'big')
-        if length < 2 or index + length > len(raw):
-            break
-        if marker in (0xC0, 0xC1, 0xC2):
-            size = (int.from_bytes(raw[index + 5:index + 7], 'big'), int.from_bytes(raw[index + 3:index + 5], 'big'))
-            break
-        index += length
-    if not size or not all(200 <= value <= 1920 for value in size):
-        raise HTTPException(400, '照片尺寸无效，请重新使用摄像头拍摄')
+    validate_camera_jpeg(raw)
     return raw
 
 

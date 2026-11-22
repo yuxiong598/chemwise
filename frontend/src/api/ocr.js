@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 
 export const getOcrConfig = () => request.get('/ocr/config')
+export const matchHazardCatalog = (name) => request.get('/ocr/catalog-match', { params: { name }, inlineError: true })
 export const submitOcr = (data) => request.post('/ocr', data)
 export const getOcr = (id) => request.get(`/ocr/${id}`)
 export const getActiveOcr = () => request.get('/ocr/active')

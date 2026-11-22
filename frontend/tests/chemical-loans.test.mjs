@@ -120,6 +120,23 @@ test('scanning a different bottle clears the previous selection and weight', asy
   f.dispose()
 })
 
+test('decoded school QR selects the exact bottle in both loan workflows', async () => {
+  const bottleNo = '0123456789abcdef01234567'
+  for (const mode of ['borrow', 'return']) {
+    const f = workflow(mode)
+    try {
+      f.bottle.bottle_no = bottleNo
+      f.loan.bottle_no = bottleNo
+      f.state.acceptChemical(f.chemical)
+      await f.state.nextStep()
+      await f.state.selectScannedBottle(bottleNo)
+      assert.equal(f.state.form.bottle_no, bottleNo)
+      assert.equal(f.state.selectedBottle.value.id, f.bottle.id)
+      if (mode === 'return') assert.equal(f.state.selectedLoan.value.id, f.loan.id)
+    } finally { f.dispose() }
+  }
+})
+
 test('dashboard removes returned loans on refresh and ignores older responses', async () => {
   let response = { items: [{ id: 1 }], total: 1 }, api = async () => response
   const f = loadComponent('PendingChemicalLoans', {

@@ -1,7 +1,7 @@
 """标签识别：短请求提交、任务轮询和人工确认，路由保持同步。"""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.models.user import User
 from app.models.ocr_record import OcrRecord
 from app.schemas.ocr import OcrSubmit, OcrConfirm, OcrOut
-from app.services import ocr_service
+from app.services import hazard_catalog, ocr_service
 from app.services.ocr_queue import ocr_queue
 
 router = APIRouter()
@@ -22,6 +22,11 @@ router = APIRouter()
 def config():
     return {"enabled": bool(settings.DEEPSEEK_API_KEY.strip()) and ocr_queue.running,
             "max_image_bytes": 4 * 1024 * 1024}
+
+
+@router.get("/catalog-match", summary="按名称匹配本地管控名录", dependencies=[Depends(get_current_user)])
+def catalog_match(name: str = Query(min_length=1, max_length=100)) -> tuple[str, ...]:
+    return hazard_catalog.match_categories(name)
 
 
 @router.post("", response_model=OcrOut, status_code=202, summary="上传图片并加入识别队列")

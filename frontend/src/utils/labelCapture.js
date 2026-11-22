@@ -3,15 +3,15 @@ export function stopStream(stream) {
   stream?.getTracks().forEach((track) => track.stop())
 }
 
-export function cameraErrorMessage(error) {
+export function cameraErrorMessage(error, fallback = '上传图片') {
   const messages = {
-    NotAllowedError: '摄像头权限未获允许，请在浏览器地址栏允许摄像头，或改用上传图片。',
-    NotFoundError: '没有检测到摄像头，请连接设备，或改用上传图片。',
+    NotAllowedError: `摄像头权限未获允许，请在浏览器地址栏允许摄像头，或改用${fallback}。`,
+    NotFoundError: `没有检测到摄像头，请连接设备，或改用${fallback}。`,
     NotReadableError: '摄像头被其他程序占用或无法读取，请关闭其他程序后重试。',
-    OverconstrainedError: '所选摄像头不可用，请重新选择设备，或上传图片。',
+    OverconstrainedError: `所选摄像头不可用，请重新选择设备，或改用${fallback}。`,
     SecurityError: '当前页面不允许使用摄像头，请通过 localhost 或 HTTPS 访问。'
   }
-  return messages[error?.name] || '摄像头启动失败，请重试或上传图片。'
+  return messages[error?.name] || `摄像头启动失败，请重试或改用${fallback}。`
 }
 
 export async function captureFrame(video) {

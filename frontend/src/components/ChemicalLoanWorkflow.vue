@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never">
     <template #header>
-      <div class="card-header"><span>{{ returning ? '化学品归还' : '化学品领用' }}</span><span class="tip">学生、老师、管理员均可办理；{{ returning ? '支持代还，保留领用人与归还人记录' : '领用成功即可离开，使用后再办理归还' }}</span></div>
+      <span>{{ returning ? '化学品归还' : '化学品领用' }}</span>
     </template>
     <StockIdentityGate>
       <div :inert="canceling || undefined">
@@ -20,10 +20,10 @@
         </div>
 
         <div v-if="currentStep === 1" class="step-body">
-          <el-alert type="info" :closable="false" show-icon :title="returning ? '确认本次归还的瓶' : '选择本次领用的瓶'"
-            :description="returning ? '仅显示该品种尚未归还的领用单；请核对瓶号和领用人。' : '仅显示在库可领的瓶；已被领出的瓶需要归还后才能再次领用。'" />
+          <el-alert type="info" :closable="false" show-icon :title="returning ? '确认本次归还的瓶' : '选择本次领用的瓶'" />
           <div class="scan-row">
             <el-input v-model.trim="form.bottle_no" :disabled="bottlesLoading" maxlength="50" placeholder="扫描或输入瓶号，按回车确认" @input="scanChanged" @keyup.enter="locateBottle" />
+            <BottleQrCapture :disabled="bottlesLoading" @decoded="selectScannedBottle" />
             <el-button type="primary" plain :loading="bottlesLoading" @click="locateBottle">定位瓶号</el-button>
           </div>
           <el-table v-loading="bottlesLoading" :data="bottles" border highlight-current-row :max-height="360"
@@ -50,23 +50,19 @@
             <el-form-item v-if="returning" label="领用前毛重（带瓶）">{{ formatWeight(selectedLoan?.weight_before) }}</el-form-item>
             <el-form-item :label="returning ? '领用后毛重（g）' : '领用前毛重（g）'" required>
               <el-input-number v-model="form.weight" :disabled="automaticWeight" :min="0" :max="999999" :precision="4" :step="1" controls-position="right" />
-              <span class="tip">称量瓶与内容物的总重量</span>
             </el-form-item>
             <el-form-item v-if="returning" label="本次用量（称重差值）">{{ formatWeight(usage) }}</el-form-item>
             <el-form-item v-if="returning" label="用完登记">
               <el-checkbox v-model="form.is_empty">本瓶已用完（空瓶不复用）</el-checkbox>
-              <div class="form-tip">用完也请称量空瓶。勾选后该瓶结束使用，瓶重核销与实际消耗分别记录。</div>
             </el-form-item>
             <el-form-item :label="returning ? '归还备注' : '用途'">
               <el-input v-model.trim="form.purpose" type="textarea" :rows="2" maxlength="255" show-word-limit placeholder="选填" />
             </el-form-item>
           </el-form>
-          <el-alert v-if="!returning" type="info" :closable="false" title="确认领用后，本次操作即完成；无需在终端等待使用结束。" />
-          <el-alert v-else type="info" :closable="false" title="未使用也可以归还；确认后该记录从首页未归还列表移除。" />
         </div>
 
         <div v-if="currentStep === 3 && result" class="step-body">
-          <el-result icon="success" :title="returning ? '领用结束' : '领用成功'" :sub-title="returning ? '归还记录已保存，首页不再显示该未归还记录。' : '领用记录已保存，可离开终端使用，之后在化学品归还模块办理。'" />
+          <el-result icon="success" :title="returning ? '归还成功' : '领用成功'" />
           <el-descriptions :column="2" border>
             <el-descriptions-item label="化学品">{{ result.chemical_name }}</el-descriptions-item>
             <el-descriptions-item label="瓶号">{{ result.bottle_no }}</el-descriptions-item>
@@ -101,6 +97,7 @@ import { ElMessage } from 'element-plus'
 import StockIdentityGate from '@/components/StockIdentityGate.vue'
 import LabelRecognition from '@/components/LabelRecognition.vue'
 import BalanceReader from '@/components/BalanceReader.vue'
+import BottleQrCapture from '@/components/BottleQrCapture.vue'
 import { useStockDraft } from '@/utils/stockDraft'
 import { newRequestId } from '@/utils/labelCapture'
 import { getChemical } from '@/api/chemical'
@@ -136,6 +133,11 @@ function selectBottle(row) {
   form.bottle_no = row.bottle_no; form.weight = null; form.is_empty = false
 }
 function scanChanged() { selectedBottle.value = null; selectedLoan.value = null; form.weight = null }
+function selectScannedBottle(bottleNo) {
+  form.bottle_no = bottleNo
+  scanChanged()
+  return locateBottle()
+}
 async function fetchBottles() {
   const version = ++epoch, chemicalId = form.chemical_id
   bottlesLoading.value = true
@@ -168,7 +170,7 @@ async function locateBottle() {
   if (returning) { ElMessage.warning('该瓶没有当前品种的未归还领用单，请核对品种及瓶号'); return }
   try {
     const bottle = await getBottle(bottleNo)
-    if (!alive || version !== epoch || form.bottle_no !== bottleNo) return
+    if (!alive || version !== epoch || currentStep.value !== 1 || form.bottle_no !== bottleNo) return
     if (bottle.chemical_id !== form.chemical_id || bottle.status !== 'in_stock') { ElMessage.warning('该瓶不属于当前品种或不在库'); return }
     bottles.value.unshift(bottle); selectBottle(bottle)
   } catch { /* 请求层提示 */ }
@@ -239,10 +241,6 @@ onUnmounted(() => { alive = false; epoch++ })
 </script>
 
 <style scoped>
-.card-header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.tip, .form-tip { color: #606266; font-size: 12px; }
-.tip { margin-left: 10px; }
-.form-tip { width: 100%; line-height: 1.6; }
 .steps { margin: 8px 0 28px; }
 .step-body { max-width: 820px; margin: 0 auto; min-height: 300px; padding: 8px 0; }
 .scan-row { display: flex; gap: 12px; margin: 16px 0; }

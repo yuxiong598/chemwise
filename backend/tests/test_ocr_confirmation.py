@@ -7,7 +7,7 @@ from sqlalchemy import DefaultClause, MetaData, create_engine, text
 from sqlalchemy.orm import Session
 
 from app.core.database import Base
-from app.models import Chemical, ChemicalCategory, OcrRecord, User, UserRole
+from app.models import Chemical, ChemicalCategory, HazardCategory, OcrRecord, User, UserRole
 from app.schemas.ocr import LabelReview, OcrConfirm
 from app.services import ocr_service
 
@@ -67,3 +67,19 @@ class OcrConfirmationTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             self.confirm(self.record(), '酚酞', '64-17-5')
         self.assertIn('名称与所选品种不一致', caught.exception.detail)
+
+    def test_ocr_confirmation_appends_catalog_categories_using_reviewed_name(self):
+        manual = HazardCategory(name='手工分类', sort=0)
+        self.chemical.chinese_name = '高锰酸钾'
+        self.chemical.cas_no = None
+        self.chemical.hazard_categories.append(manual)
+        job = self.record()
+        job.parsed_result = {'chinese_name': '硝酸钾'}
+        self.db.commit()
+        result = self.confirm(job, '高锰酸钾')
+        self.assertEqual(result.status, 'confirmed')
+        expected = {'手工分类', '易制爆', '易制毒'}
+        self.assertEqual({item['name'] for item in result.confirmed_result['chemical']['hazard_categories']}, expected)
+        self.db.expire_all()
+        self.assertEqual({item.name for item in self.chemical.hazard_categories}, expected)
+        self.assertEqual(self.confirm(job, '高锰酸钾').status, 'confirmed')

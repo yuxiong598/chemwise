@@ -1,8 +1,7 @@
 <template>
   <div class="recognition">
     <el-alert :type="manualMode || enabled ? 'info' : 'warning'" :closable="false" show-icon
-      :title="manualMode ? '已切换纯人工输入，请填写名称并选择或新建品种' : initializing ? '正在检查识别服务，可随时切换人工输入' : enabled ? '摄像头拍照或上传标签图片，确认后再继续' : '标签识别暂不可用，请点击纯人工输入'"
-      description="CAS 号为模型建议，需要人工核对；规格、纯度由人工填写，不确定可留空。识别结果不会直接修改库存。" />
+      :title="manualMode ? '已切换纯人工输入，请填写名称并选择或新建品种' : initializing ? '正在检查识别服务，可随时切换人工输入' : enabled ? '摄像头拍照或上传标签图片，确认后再继续' : '标签识别暂不可用，请点击纯人工输入'" />
     <div class="actions">
       <template v-if="!manualMode">
         <el-button :disabled="!enabled || busy || !!imageData" :loading="cameraStarting" @click="openCamera()">摄像头拍照</el-button>
@@ -32,7 +31,7 @@
     <el-alert v-if="error || job?.error_msg" type="warning" :title="error || job.error_msg" :closable="false" show-icon />
     <el-button v-if="pollPaused && job" class="actions" @click="poll">恢复查询</el-button>
 
-    <template v-if="manualMode || (job && ['pending', 'failed'].includes(job.status))">
+    <template v-if="showReview">
       <div class="actions">
         <el-tag v-if="manualMode">人工输入，无需上传图片</el-tag>
         <el-tag v-else-if="job.status === 'pending'">识别完成，待人工确认</el-tag>
@@ -41,6 +40,16 @@
       <p v-if="job?.parsed_result?.warning" class="tip">{{ job.parsed_result.warning }}</p>
       <el-form label-width="110px" :disabled="confirming || submitting" @submit.prevent>
         <el-form-item label="名称" required><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对完整中文名或英文名" @input="nameChanged" /></el-form-item>
+        <el-form-item v-if="catalogName" label="名录匹配">
+          <el-space v-if="catalogMatches?.length" wrap>
+            <el-tag v-for="name in catalogMatches" :key="name" type="warning">{{ name }}</el-tag>
+          </el-space>
+          <el-space v-else-if="catalogError" wrap>
+            <span role="status">{{ catalogError }}</span>
+            <el-button link type="primary" @click="lookupCatalog()">重试</el-button>
+          </el-space>
+          <span v-else role="status">{{ catalogMatches === null ? '正在查询本地名录…' : '当前本地名录未命中' }}</span>
+        </el-form-item>
         <el-form-item :label="manualMode ? 'CAS 号（选填）' : 'CAS 建议/修正'"><el-input v-model.trim="review.cas_no" :disabled="!manualMode && !correcting" maxlength="30" placeholder="不确定可留空" @input="casChanged" /></el-form-item>
         <el-form-item v-if="review.cas_no" label="CAS 核对"><el-checkbox v-model="review.cas_reviewed">我已人工核对该 CAS 号，确认用于当前名称</el-checkbox></el-form-item>
         <ChemicalPropertyFields v-model:specification="review.specification" v-model:purity="review.purity" specification-label="规格（人工）" purity-label="纯度（人工）" />
@@ -56,11 +65,10 @@
           </el-select>
           <p v-if="candidateError" class="search-error" role="alert">{{ candidateError }}</p>
           <p v-else-if="candidateTotal > 100" class="tip">找到 {{ candidateTotal }} 个品种，当前显示前 100 个，请输入更具体的关键词。</p>
-          <p class="tip">匹配已有品种不会修改原资料；如实际规格不同，入库时请新建品种。领用和归还只能选择已有品种。</p>
         </el-form-item>
         <template v-else>
           <el-form-item label="分类" required><el-select v-model="categoryId" style="width: 100%"><el-option v-for="item in categories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
-          <el-form-item label="危险/管控分类"><el-select v-model="hazardCategoryIds" multiple clearable filterable placeholder="可多选，未核实可留空" style="width: 100%"><el-option v-for="item in hazardCategories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
+          <el-form-item label="危险/管控分类"><el-select v-model="hazardCategoryIds" multiple clearable filterable placeholder="可手工补充分类" style="width: 100%"><el-option v-for="item in hazardCategories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
           <el-form-item label="最低带瓶库存"><el-input-number v-model="minStock" :min="0" :max="999999" :precision="2" /><span class="tip">g</span></el-form-item>
         </template>
         <el-form-item><el-button type="success" :loading="confirming" :disabled="submitting || candidateLoading || manualConfirmed" @click="confirmInformation">{{ manualConfirmed ? '已确认' : '确认信息' }}</el-button></el-form-item>
@@ -75,7 +83,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { ElMessage } from 'element-plus'
 import { getChemical, getChemicals } from '@/api/chemical'
 import { getCategories } from '@/api/category'
-import { confirmOcr, discardOcr, getOcrByRequest, getOcr, getOcrConfig, submitOcr } from '@/api/ocr'
+import { confirmOcr, discardOcr, getOcrByRequest, getOcr, getOcrConfig, matchHazardCatalog, submitOcr } from '@/api/ocr'
 import { draftKey, readDraft, loadDraftImage, saveDraftImage, deleteDraftImage } from '@/utils/stockDraft'
 import { cameraErrorMessage, captureFrame, newRequestId, stopStream } from '@/utils/labelCapture'
 import ChemicalPropertyFields from '@/components/ChemicalPropertyFields.vue'
@@ -94,9 +102,12 @@ const cameraVideo = ref(), cameraOpen = ref(false), cameraStarting = ref(false),
 const cameraDevices = ref([]), cameraId = ref('')
 const candidates = ref([]), categories = ref([]), matchMode = ref('existing'), chemicalId = ref(null), categoryId = ref(null), minStock = ref(0)
 const hazardCategories = ref([]), hazardCategoryIds = ref([])
+const catalogMatches = ref(null), catalogError = ref('')
 const candidateError = ref(''), candidateTotal = ref(0)
 const review = reactive({ chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
 const busy = computed(() => initializing.value || submitting.value || confirming.value || ['queued', 'processing'].includes(job.value?.status))
+const showReview = computed(() => manualMode.value || ['pending', 'failed'].includes(job.value?.status))
+const catalogName = computed(() => showReview.value ? review.chinese_name.trim() : '')
 function invalidateManualConfirmation() {
   if (!initializing.value && manualConfirmed.value) { manualConfirmed.value = false; emit('clear') }
 }
@@ -105,6 +116,43 @@ watch(() => [review.chinese_name, review.cas_no, review.specification, review.pu
 }, { flush: 'sync' })
 // 切换模式或图片时递增版本，阻止旧初始化、轮询和上传结果覆盖新表单。
 let timer, alive = true, epoch = 0, requestId = null, candidateRequest = 0, cameraRequest = 0, cameraStream = null, pendingUpload = null
+let catalogRequest = 0
+
+function resetCatalogPreview() {
+  catalogRequest++
+  catalogMatches.value = null
+  catalogError.value = ''
+}
+
+watch(catalogName, (name, _, onCleanup) => {
+  resetCatalogPreview()
+  if (!name) return
+  const lookup = setTimeout(lookupCatalog, 250)
+  onCleanup(() => clearTimeout(lookup))
+}, { flush: 'sync' })
+
+async function lookupCatalog() {
+  const name = catalogName.value
+  if (!name || !alive) return
+  resetCatalogPreview()
+  const request = catalogRequest
+  try {
+    const matches = await matchHazardCatalog(name)
+    if (!alive || request !== catalogRequest) return
+    if (!Array.isArray(matches) || matches.some(item => typeof item !== 'string')) {
+      catalogError.value = '名录接口响应格式不正确，请检查前后端版本。'
+      return
+    }
+    catalogMatches.value = matches
+  } catch (exc) {
+    if (!alive || request !== catalogRequest) return
+    const { status, data } = exc?.response || {}
+    const pathError = status === 422 && Array.isArray(data?.detail) && data.detail.some(item => item?.loc?.[0] === 'path')
+    catalogError.value = status === 404 || status === 405 || pathError
+      ? '名录接口不可用，请确认后端已更新。'
+      : '本地名录查询失败，请重试。'
+  }
+}
 
 function message(exc) { return typeof exc?.response?.data?.detail === 'string' ? exc.response.data.detail : '操作失败，请稍后再试或使用人工输入' }
 function current(version) { return alive && version === epoch }

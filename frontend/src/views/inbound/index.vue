@@ -1,10 +1,7 @@
 <template>
   <el-card shadow="never">
     <template #header>
-      <div class="card-header">
-        <span>化学品入库</span>
-        <span class="header-tip">仅管理员可入库；支持标签识别、串口自动称重与人工输入</span>
-      </div>
+      <span>化学品入库</span>
     </template>
 
     <StockIdentityGate>
@@ -56,7 +53,6 @@
               controls-position="right"
               style="width: 220px"
             />
-            <span class="form-tip">瓶 + 内容物的总重量，库存按此值记录</span>
           </el-form-item>
 
           <el-form-item label="皮重（g，选填）">
@@ -69,18 +65,14 @@
               controls-position="right"
               style="width: 220px"
             />
-            <span class="form-tip">只用于参考净量和判断用完，不参与库存扣减</span>
           </el-form-item>
 
           <el-form-item label="入库量（带瓶）">
             <el-tag type="success" size="large">{{ formatWeight(stockQuantity) }}</el-tag>
-            <span class="form-tip">库存增加的就是这个带瓶质量</span>
           </el-form-item>
 
           <el-form-item label="参考净量">
-            <span v-if="referenceNetWeight !== null">{{ formatWeight(referenceNetWeight) }}</span>
-            <span v-else class="form-tip">未填皮重，无法计算参考净量</span>
-            <span class="form-tip">净量 = 毛重 − 皮重，仅供参考</span>
+            {{ referenceNetWeight === null ? '—' : formatWeight(referenceNetWeight) }}
           </el-form-item>
         </el-form>
       </div>
@@ -91,8 +83,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="请扫描或输入瓶身企业条码"
-          description="每个瓶号只能入库一次，实验室空瓶不复用；扫描枪等同于键盘输入，手工输入后按回车进入下一步。"
+          title="请扫描学校标签上的瓶号二维码"
           class="step-alert"
         />
 
@@ -102,10 +93,11 @@
               ref="bottleInputRef"
               v-model.trim="form.bottle_no"
               maxlength="50"
-              placeholder="扫描瓶身条码，或手工输入，如 1123456790406"
-              style="width: 420px"
+              placeholder="扫码枪扫描或手输瓶号"
+              style="width: min(100%, 420px); margin-right: 12px"
               @keyup.enter="nextStep"
             />
+            <BottleQrCapture @decoded="form.bottle_no = $event" />
           </el-form-item>
           <el-form-item label="所属化学品">
             <span>{{ selectedChemical?.chinese_name || '-' }}</span>
@@ -137,9 +129,6 @@
               placeholder="选填，如供货商、批次说明"
               style="width: 520px"
             />
-          </el-form-item>
-          <el-form-item label="上架">
-            <span class="form-tip">暂不记录库位，确认入库后直接完成。</span>
           </el-form-item>
         </el-form>
       </div>
@@ -206,6 +195,7 @@ import { useUserStore } from '@/store/user'
 import { formatWeight as formatSharedWeight } from '@/utils/format'
 import LabelRecognition from '@/components/LabelRecognition.vue'
 import BalanceReader from '@/components/BalanceReader.vue'
+import BottleQrCapture from '@/components/BottleQrCapture.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -412,18 +402,6 @@ onMounted(fetchChemicals)
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.header-tip {
-  color: #909399;
-  font-size: 12px;
-}
-
 .steps {
   margin: 8px 0 28px;
 }
@@ -451,12 +429,6 @@ onMounted(fetchChemicals)
 
 .inline-link {
   margin-left: 12px;
-}
-
-.form-tip {
-  margin-left: 10px;
-  color: #909399;
-  font-size: 12px;
 }
 
 .step-footer {

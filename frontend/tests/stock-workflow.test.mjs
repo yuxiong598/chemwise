@@ -29,6 +29,7 @@ function recognition(saved = null) {
   const props = Vue.reactive({ allowCreate: true, initialChemical: null })
   const apis = {
     getOcrConfig: async () => ({ enabled: true }),
+    matchHazardCatalog: async () => [],
     getOcr: async () => ({ id: 9, status: 'pending', parsed_result: { chinese_name: '乙醇' } }),
     getOcrByRequest: async () => null,
     submitOcr: () => new Promise((resolve) => { uploadResolve = resolve }),
@@ -44,7 +45,11 @@ function recognition(saved = null) {
     '@/api/chemical': { getChemical: (...args) => chemicalApis.getChemical(...args), getChemicals: (...args) => chemicalApis.getChemicals(...args) },
     '@/api/category': { getCategories: async () => [{ id: 1, name: '试剂' }] },
     '@/api/hazardCategory': { getHazardCategories: async () => [{ id: 1, name: '易燃' }, { id: 2, name: '有毒' }] },
-    '@/api/ocr': { ...apis, confirmOcr: (...args) => apis.confirmOcr(...args) },
+    '@/api/ocr': {
+      ...apis,
+      confirmOcr: (...args) => apis.confirmOcr(...args),
+      matchHazardCatalog: (...args) => apis.matchHazardCatalog(...args)
+    },
     '@/utils/stockDraft': {
       draftKey: () => 'test', readDraft: (key) => JSON.parse(storage.get(key) || 'null'),
       loadDraftImage: async () => 'data:image/png;base64,ABC', saveDraftImage: async () => {}, deleteDraftImage: async () => {}
@@ -122,6 +127,52 @@ test('OCR matching validates the name before requesting confirmation', async () 
   await f.state.confirmInformation()
   assert.equal(confirmations, 1); assert.equal(f.exposed.canProceed(), true)
   f.dispose()
+})
+
+test('local catalog preview follows the latest checked chemical name', async () => {
+  const f = recognition()
+  try {
+    await f.mount()
+    const pending = new Map()
+    f.apis.matchHazardCatalog = (name) => new Promise(resolve => pending.set(name, resolve))
+    f.state.job.value = { id: 9, status: 'pending', parsed_result: { chinese_name: '高锰酸钾' } }
+    f.state.loadReview()
+    await new Promise(resolve => setTimeout(resolve, 275))
+    f.state.review.chinese_name = '硝酸钾'
+    f.state.nameChanged()
+    assert.equal(f.state.catalogMatches.value, null)
+    await new Promise(resolve => setTimeout(resolve, 275))
+    pending.get('硝酸钾')(['易制爆'])
+    pending.get('高锰酸钾')(['易制爆', '易制毒'])
+    await tick()
+    assert.deepEqual(f.state.catalogMatches.value, ['易制爆'])
+  } finally { f.dispose() }
+})
+
+test('manual sulfuric acid lookup exposes endpoint errors and can retry with CAS blank', async () => {
+  const f = recognition()
+  try {
+    await f.mount()
+    f.state.useManual()
+    f.state.review.chinese_name = '硫酸'
+    f.state.nameChanged()
+    assert.equal(f.state.catalogName.value, '硫酸')
+    assert.equal(f.state.catalogMatches.value, null)
+    assert.equal(f.state.review.cas_no, '')
+    f.apis.matchHazardCatalog = async () => {
+      throw { response: { status: 422, data: { detail: [{ loc: ['path', 'record_id'] }] } } }
+    }
+    await f.state.lookupCatalog()
+    assert.match(f.state.catalogError.value, /后端已更新/)
+    assert.equal(f.state.catalogMatches.value, null)
+    f.apis.matchHazardCatalog = async (name) => {
+      assert.equal(name, '硫酸')
+      return ['易制毒']
+    }
+    await f.state.lookupCatalog()
+    assert.equal(f.state.catalogError.value, '')
+    assert.deepEqual(f.state.catalogMatches.value, ['易制毒'])
+  } finally { f.dispose() }
 })
 
 test('name matching accepts complete English names but rejects partial names and matching CAS alone', () => {

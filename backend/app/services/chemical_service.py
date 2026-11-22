@@ -59,8 +59,9 @@ def delete_category(db: Session, category_id: int) -> None:
 
 # ==================== 化学品 ====================
 
-def get_chemical_or_404(db: Session, chemical_id: int) -> Chemical:
-    chemical = chemical_crud.get_chemical(db, chemical_id)
+def get_chemical_or_404(db: Session, chemical_id: int, *, for_update: bool = False) -> Chemical:
+    lookup = chemical_crud.get_chemical_for_update if for_update else chemical_crud.get_chemical
+    chemical = lookup(db, chemical_id)
     if chemical is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="化学品不存在")
     return chemical

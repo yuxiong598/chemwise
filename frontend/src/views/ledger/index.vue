@@ -37,12 +37,7 @@
 
     <el-card shadow="never">
       <template #header>
-        <div class="card-header">
-          <span>化学品台账</span>
-          <span class="header-tip">
-            库存与瓶重量均为带瓶质量（含瓶）；展开行可查看瓶号、皮重、带瓶毛重和参考净量
-          </span>
-        </div>
+        <span>化学品台账</span>
       </template>
 
       <el-table
@@ -339,18 +334,6 @@ onMounted(() => {
 .hazard-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .search-card {
   margin-bottom: 16px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.header-tip {
-  color: #909399;
-  font-size: 12px;
 }
 
 .chem-name {

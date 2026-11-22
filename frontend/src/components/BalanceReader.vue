@@ -20,7 +20,7 @@
     </div>
     <el-alert v-if="error" type="warning" :title="error" :closable="false" show-icon />
     <p v-if="diagnostics && reading?.raw_line" class="detail">原始报文：{{ reading.raw_line }}</p>
-    <p class="detail">使用电脑端 Edge 或 Chrome，首次选择后作为本机默认天平，后续称重自动复用连接。重量在确认出入库后保存到服务器，无需安装采集程序。</p>
+    <p v-if="diagnostics" class="detail">使用电脑端 Edge 或 Chrome，首次选择后作为本机默认天平，后续称重自动复用连接。重量在确认出入库后保存到服务器，无需安装采集程序。</p>
   </div>
 </template>
 

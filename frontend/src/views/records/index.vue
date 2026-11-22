@@ -80,7 +80,6 @@
         </div>
       </template>
 
-      <p class="selection-tip">勾选左侧复选框选择日志，支持跨页选择（单次最多 1000 条）。表头全选仅选择当前页；查询或重置会清空选择。</p>
       <el-table
         ref="tableRef"
         v-loading="loading"
@@ -302,8 +301,6 @@ onMounted(() => {
   gap: 12px;
   flex-wrap: wrap;
 }
-
-.selection-tip { margin: 0 0 12px; font-size: 12px; color: #606266; }
 
 .pagination {
   display: flex;

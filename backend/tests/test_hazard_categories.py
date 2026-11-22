@@ -18,7 +18,7 @@ from app.models import Chemical, ChemicalCategory, HazardCategory, User, UserRol
 from app.schemas.chemical import ChemicalCreate, ChemicalUpdate, ChemicalOut
 from app.schemas.chemical_category import CategoryCreate, CategoryUpdate, CategoryOrder
 from app.schemas.stock import StockInRequest
-from app.services import chemical_service, hazard_service, stock_service
+from app.services import chemical_service, hazard_catalog, hazard_service, stock_service
 from app.services.category_order import reorder_categories
 from app.crud import chemical_category as kind_crud
 from app.api.v1.endpoints.chemical_categories import router as kind_router
@@ -99,6 +99,25 @@ class HazardCategoryTests(unittest.TestCase):
         result = stock_service.stock_in(self.db, StockInRequest(new_chemical=new, bottle_no='HAZARD-01', gross_weight=Decimal('500')), self.users[0])
         chemical = chemical_service.get_chemical_or_404(self.db, result.record.chemical_id)
         self.assertEqual(set(chemical.hazard_category_ids), set(ids))
+
+    def test_catalog_matches_names_only_across_all_three_source_documents(self):
+        self.assertEqual(set(hazard_catalog.match_categories('高锰酸钾')), {'易制毒', '易制爆'})
+        self.assertEqual(hazard_catalog.match_categories('过氧化氢溶液（３０％）'), ('易制爆',))
+        self.assertEqual(hazard_catalog.match_categories('硫酸 98%'), ('易制毒',))
+        self.assertEqual(hazard_catalog.match_categories('二硝酸镍'), ('易制爆',))
+        self.assertEqual(hazard_catalog.match_categories(' Morphine '), ('麻醉药品',))
+        self.assertEqual(hazard_catalog.match_categories('异戊巴比妥'), ('第二类精神药品',))
+        self.assertEqual(hazard_catalog.match_categories('硫酸钠'), ())
+        self.assertEqual(hazard_catalog.match_categories('64-17-5'), ())
+
+    def test_inbound_saves_catalog_categories_with_a_new_variety_atomically(self):
+        manual = self.hazards[1]
+        new = ChemicalCreate(chinese_name='异戊巴比妥', category_id=self.kind.id, unit='g',
+                             hazard_category_ids=[manual.id])
+        request = StockInRequest(new_chemical=new, bottle_no='CATALOG-01', gross_weight=Decimal('500'))
+        result = stock_service.stock_in(self.db, request, self.users[0])
+        chemical = self.db.get(Chemical, result.record.chemical_id)
+        self.assertEqual({item.name for item in chemical.hazard_categories}, {manual.name, '第二类精神药品'})
 
     def test_http_permissions_and_repeated_query_parameters(self):
         app = FastAPI()

@@ -1,15 +1,20 @@
 """
 试剂瓶查询接口：按瓶号查询，所有登录用户可用
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.schemas.bottle import BottleOut
-from app.services import stock_service
+from app.services import bottle_qr, stock_service
 
 router = APIRouter()
+
+
+@router.post("/decode-qr", summary="识别学校瓶号二维码", dependencies=[Depends(get_current_user)])
+def decode_bottle_qr(photo: bytes = Body(media_type="image/jpeg")) -> dict[str, str]:
+    return {"bottle_no": bottle_qr.decode_school_bottle_qr(photo)}
 
 
 @router.get(

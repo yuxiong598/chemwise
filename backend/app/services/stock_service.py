@@ -22,6 +22,7 @@ from app.models.stock_record import StockRecordType
 from app.models.user import User
 from app.services import chemical_service
 from app.services.label_provider import valid_cas
+from app.services.hazard_catalog import add_catalog_categories
 from app.schemas.bottle import BottleOut
 from app.schemas.stock import (
     StockCheckOut,
@@ -135,6 +136,7 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
         if body.gross_weight <= tare:
             raise _bad_request("毛重必须大于皮重")
 
+        add_catalog_categories(db, chemical)
         bottle = ChemicalBottle(
             bottle_no=body.bottle_no,
             chemical_id=chemical.id,

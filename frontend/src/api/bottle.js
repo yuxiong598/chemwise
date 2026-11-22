@@ -12,3 +12,7 @@ export function getChemicalBottles(chemicalId, params) {
 export function getBottle(bottleNo) {
   return request.get(`/bottles/${encodeURIComponent(bottleNo)}`)
 }
+
+export function decodeBottleQr(photo, signal) {
+  return request.post('/bottles/decode-qr', photo, { headers: { 'Content-Type': 'image/jpeg' }, signal })
+}

@@ -14,7 +14,7 @@ from app.models.ocr_record import OcrRecord
 from app.models.user import UserRole
 from app.schemas.chemical import ChemicalCreate, ChemicalOut
 from app.schemas.ocr import OcrOut
-from app.services import chemical_service
+from app.services import chemical_service, hazard_catalog
 from app.services.ocr_queue import ocr_queue
 from app.services.label_provider import valid_cas
 
@@ -139,7 +139,7 @@ def confirm(db, record_id, body, actor):
                 raise HTTPException(400, '匹配已有品种不能修改危险/管控分类，请由管理员编辑化学品信息')
             if body.category_id is not None:
                 raise HTTPException(400, "请选择已有品种或新建品种其中一种")
-            chemical = chemical_service.get_chemical_or_404(db, body.chemical_id)
+            chemical = chemical_service.get_chemical_or_404(db, body.chemical_id, for_update=True)
             # CAS 可选，但名称始终必须与所选品种的完整中文名或英文名一致。
             # 搜索命中或相同 CAS 都不能替代名称核对，避免选择无关试剂。
             name = review.chinese_name.strip().lower()
@@ -164,7 +164,8 @@ def confirm(db, record_id, body, actor):
                                   category_id=body.category_id, hazard_category_ids=body.hazard_category_ids, min_stock=body.min_stock, unit="g")
             chemical = Chemical(**chemical_service.chemical_create_data(db, data))
             db.add(chemical)
-            db.flush()
+        hazard_catalog.add_catalog_categories(db, chemical)
+        db.flush()
         record.chemical_id = chemical.id
         record.confirmed_result = {"request": request_data, "chemical": ChemicalOut.model_validate(chemical).model_dump(mode="json")}
         record.status, record.confirmed_at = "confirmed", datetime.now()

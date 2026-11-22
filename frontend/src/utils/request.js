@@ -53,6 +53,7 @@ service.interceptors.response.use(
     return response.data
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     // 换人登录/注销后，旧请求的失败不能清掉新账号或改变新账号验证状态。
     const sentAuthorization = error.config?.headers?.Authorization
     if (sentAuthorization && sentAuthorization !== `Bearer ${getToken()}`) return Promise.reject(error)
@@ -77,7 +78,7 @@ service.interceptors.response.use(
       useUserStore().faceVerified = false
       ElMessage.warning(message)
       router.replace({ path: '/dashboard', query: { verify: '1' } })
-    } else {
+    } else if (!error.config?.inlineError) {
       ElMessage.error(message)
     }
     return Promise.reject(error)
