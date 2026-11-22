@@ -82,8 +82,9 @@ const routes = [
           {
             path: 'chemicals',
             name: 'ChemicalList',
-            component: () => import('@/views/chemical/index.vue'),
-            meta: { title: '化学品信息', icon: 'Box', adminOnly: true }
+            component: () => import('@/views/ledger/index.vue'),
+            props: { manage: true },
+            meta: { title: '台账管理', icon: 'Box', adminOnly: true }
           },
           {
             path: 'categories',

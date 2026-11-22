@@ -20,6 +20,16 @@ def get_bottle_by_no(
     return db.scalar(stmt)
 
 
+def get_bottle_for_update(db: Session, bottle_id: int, chemical_id: int) -> ChemicalBottle | None:
+    stmt = (
+        select(ChemicalBottle)
+        .where(ChemicalBottle.id == bottle_id, ChemicalBottle.chemical_id == chemical_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return db.scalar(stmt)
+
+
 def list_bottles(
     db: Session,
     chemical_id: int,
@@ -29,7 +39,7 @@ def list_bottles(
     stmt = (
         select(ChemicalBottle)
         .options(selectinload(ChemicalBottle.chemical))
-        .where(ChemicalBottle.chemical_id == chemical_id)
+        .where(ChemicalBottle.chemical_id == chemical_id, ChemicalBottle.is_deleted.is_(False))
     )
     if status is not None:
         stmt = stmt.where(ChemicalBottle.status == status)

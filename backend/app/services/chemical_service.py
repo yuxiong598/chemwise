@@ -140,7 +140,12 @@ def delete_chemical(db: Session, chemical_id: int) -> None:
     chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
     if chemical is None:
         raise HTTPException(404, '化学品不存在')
-    if db.scalar(select(ChemicalBottle.id).where(ChemicalBottle.chemical_id == chemical_id,
-                                              ChemicalBottle.status == BottleStatus.BORROWED).limit(1)):
+    borrowed_bottle = db.scalar(
+        select(ChemicalBottle.id).where(
+            ChemicalBottle.chemical_id == chemical_id,
+            ChemicalBottle.status == BottleStatus.BORROWED,
+        ).limit(1).with_for_update()
+    )
+    if borrowed_bottle is not None:
         raise _bad_request('该品种还有未归还的瓶，请完成归还后再删除')
     chemical_crud.soft_delete_chemical(db, chemical)

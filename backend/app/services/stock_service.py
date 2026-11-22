@@ -23,7 +23,7 @@ from app.models.user import User
 from app.services import chemical_service
 from app.services.label_provider import valid_cas
 from app.services.hazard_catalog import add_catalog_categories
-from app.schemas.bottle import BottleOut
+from app.schemas.bottle import BottleOut, BottleUpdate
 from app.schemas.stock import (
     StockCheckOut,
     StockInRequest,
@@ -66,9 +66,60 @@ def list_bottles(
 def get_bottle_or_404(db: Session, bottle_no: str) -> BottleOut:
     """按瓶号查询试剂瓶"""
     bottle = bottle_crud.get_bottle_by_no(db, bottle_no)
-    if bottle is None:
+    if bottle is None or bottle.is_deleted:
         raise _not_found("试剂瓶不存在")
     return BottleOut.model_validate(bottle)
+
+
+def _lock_manageable_bottle(db: Session, chemical_id: int, bottle_id: int) -> tuple[Chemical, ChemicalBottle]:
+    chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
+    if chemical is None:
+        raise _not_found("化学品不存在")
+    bottle = bottle_crud.get_bottle_for_update(db, bottle_id, chemical_id)
+    if bottle is None or bottle.is_deleted:
+        raise _not_found("试剂瓶不存在")
+    if bottle.status == BottleStatus.BORROWED:
+        raise HTTPException(409, "该瓶领用中，请完成归还后再操作")
+    return chemical, bottle
+
+
+def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpdate) -> BottleOut:
+    try:
+        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id)
+        changes = body.model_dump(exclude_unset=True)
+        for field, value in changes.items():
+            if field == "remark":
+                value = value or None
+            setattr(bottle, field, value)
+        if changes.keys() & {"tare_weight", "initial_weight", "current_weight", "status"}:
+            if bottle.initial_weight <= bottle.tare_weight:
+                raise _bad_request("入库毛重必须大于皮重")
+            if bottle.current_weight < bottle.tare_weight:
+                raise _bad_request("当前毛重不能小于皮重")
+            if bottle.status == BottleStatus.IN_STOCK and bottle.current_weight == bottle.tare_weight:
+                raise _bad_request("在库瓶的当前毛重必须大于皮重")
+        db.flush()
+        chemical.stock = _bottle_stock_sum(db, chemical_id, for_update=True)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "该瓶号已使用，请输入其他瓶号") from None
+    except Exception:
+        db.rollback()
+        raise
+    return BottleOut.model_validate(bottle)
+
+
+def delete_bottle(db: Session, chemical_id: int, bottle_id: int) -> None:
+    try:
+        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id)
+        bottle.is_deleted = True
+        db.flush()
+        chemical.stock = _bottle_stock_sum(db, chemical_id, for_update=True)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def _record_out(
@@ -216,16 +267,17 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
     try:
         # 1. 先查瓶，拿到 chemical_id（chemical_id 不会变，读一次即可）
         bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no)
-        if bottle is None:
+        if bottle is None or bottle.is_deleted:
             raise _not_found("试剂瓶不存在")
+        bottle_no = bottle.bottle_no
 
         # 2. 锁品种，再锁瓶（与入库保持同样顺序）
         chemical = chemical_crud.get_chemical_for_update(db, bottle.chemical_id)
         if chemical is None:
             raise _bad_request("该瓶所属化学品不存在或已删除")
 
-        bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no, for_update=True)
-        if bottle is None:
+        bottle = bottle_crud.get_bottle_for_update(db, bottle.id, chemical.id)
+        if bottle is None or bottle.is_deleted or bottle.bottle_no != bottle_no:
             raise _not_found("试剂瓶不存在")
 
         if bottle.status == BottleStatus.SCRAPPED:
@@ -315,12 +367,18 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
 
 # ==================== 库存对账 / 重算 ====================
 
-def _bottle_stock_sum(db: Session, chemical_id: int) -> Decimal:
+def _bottle_stock_sum(db: Session, chemical_id: int, *, for_update: bool = False) -> Decimal:
     """在库及领用中瓶的账面毛重汇总，领用中用量尚待归还结算。"""
-    stmt = select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0)).where(
+    conditions = (
         ChemicalBottle.chemical_id == chemical_id,
+        ChemicalBottle.is_deleted.is_(False),
         ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
     )
+    if for_update:
+        # MySQL 的普通 SELECT 可能沿用加锁之前的读快照。
+        weights = db.scalars(select(ChemicalBottle.current_weight).where(*conditions).with_for_update())
+        return sum(weights, Decimal("0"))
+    stmt = select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0)).where(*conditions)
     return db.scalar(stmt) or Decimal("0")
 
 
@@ -349,7 +407,7 @@ def recalc_stock(db: Session, chemical_id: int) -> StockRecalcOut:
             raise _not_found("化学品不存在")
 
         old_stock = chemical.stock
-        new_stock = _bottle_stock_sum(db, chemical_id)
+        new_stock = _bottle_stock_sum(db, chemical_id, for_update=True)
         chemical.stock = new_stock
         db.commit()
     except HTTPException:
@@ -377,12 +435,14 @@ def recalc_all_stocks(db: Session) -> StockRecalcAllOut:
             db.scalars(
                 select(Chemical)
                 .where(Chemical.is_deleted.is_(False))
+                .order_by(Chemical.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         for chemical in chemicals:
             old_stock = chemical.stock
-            new_stock = _bottle_stock_sum(db, chemical.id)
+            new_stock = _bottle_stock_sum(db, chemical.id, for_update=True)
             chemical.stock = new_stock
             if new_stock != old_stock:
                 changed += 1

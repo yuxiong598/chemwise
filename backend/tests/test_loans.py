@@ -14,7 +14,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.models import Chemical, ChemicalBottle, ChemicalCategory, User, UserRole, BottleStatus, StockRecord, ChemicalLoan
+from app.schemas.bottle import BottleUpdate
 from app.schemas.loan import BorrowRequest, ReturnRequest
+from app.schemas.stock import StockInRequest, StockOutRequest
 from app.services import loan_service, stock_service, chemical_service
 from app.api.deps import get_current_user, get_current_claims
 from app.api.v1.endpoints.stock import router as stock_router
@@ -115,6 +117,65 @@ class LoanTests(unittest.TestCase):
         self.assertEqual(self.bottles[0].status, BottleStatus.BORROWED)
         self.assertEqual(self.chemical.stock, Decimal('1200'))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(StockRecord)), 0)
+
+    def test_bottle_corrections_update_stock_and_reject_duplicate_or_invalid_values(self):
+        chemical_id = self.chemical.id
+        bottle_id = self.bottles[0].id
+        changed = stock_service.update_bottle(self.db, chemical_id, bottle_id, BottleUpdate(
+            bottle_no='B-NEW', tare_weight='80.1234', initial_weight='500',
+            current_weight='400.4321', remark='已核对',
+        ))
+        self.assertEqual(changed.bottle_no, 'B-NEW')
+        self.assertEqual(changed.remark, '已核对')
+        self.assertAlmostEqual(changed.net_weight, 320.3087)
+        self.assertEqual(self.chemical.stock, Decimal('1000.4321'))
+        self.assertEqual(stock_service.get_stock_check(self.db, chemical_id).diff, 0)
+
+        for change, status in [(BottleUpdate(bottle_no='B1'), 409), (BottleUpdate(current_weight='1'), 400)]:
+            with self.assertRaises(HTTPException) as caught:
+                stock_service.update_bottle(self.db, chemical_id, bottle_id, change)
+            self.assertEqual(caught.exception.status_code, status)
+            self.assertEqual(self.chemical.stock, Decimal('1000.4321'))
+
+        stock_service.update_bottle(self.db, chemical_id, bottle_id, BottleUpdate(status='scrapped'))
+        self.assertEqual(self.chemical.stock, Decimal('600'))
+        stock_service.update_bottle(self.db, chemical_id, bottle_id, BottleUpdate(status='in_stock', remark=None))
+        self.assertEqual(self.chemical.stock, Decimal('1000.4321'))
+        self.assertIsNone(self.bottles[0].remark)
+
+    def test_bottle_deletion_preserves_history_and_blocks_reuse(self):
+        loan = self.borrow()
+        chemical_id = self.chemical.id
+        with self.assertRaises(HTTPException) as caught:
+            stock_service.update_bottle(self.db, chemical_id, loan.bottle_id, BottleUpdate(remark='核对'))
+        self.assertEqual(caught.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as caught:
+            stock_service.delete_bottle(self.db, chemical_id, loan.bottle_id)
+        self.assertEqual(caught.exception.status_code, 409)
+        result = self.finish(loan)
+
+        with patch.object(self.db, 'commit', side_effect=RuntimeError('transaction failed')):
+            with self.assertRaises(RuntimeError):
+                stock_service.delete_bottle(self.db, chemical_id, loan.bottle_id)
+        self.assertEqual(self.chemical.stock, Decimal('1180'))
+        self.assertFalse(self.bottles[0].is_deleted)
+
+        stock_service.delete_bottle(self.db, chemical_id, loan.bottle_id)
+        self.assertEqual(self.chemical.stock, Decimal('600'))
+        self.assertEqual([bottle.bottle_no for bottle in stock_service.list_bottles(self.db, chemical_id)], ['B1'])
+        self.assertEqual(stock_service.recalc_stock(self.db, chemical_id).new_stock, 600)
+        self.assertEqual(stock_service.list_records(self.db, page=1, size=10).items[0].bottle_no, 'B0')
+        self.assertEqual(self.finish(loan).stock_record_id, result.stock_record_id)
+        with self.assertRaises(HTTPException):
+            stock_service.get_bottle_or_404(self.db, 'B0')
+        with self.assertRaises(HTTPException):
+            self.borrow()
+        with self.assertRaises(HTTPException):
+            stock_service.stock_out(self.db, StockOutRequest(bottle_no='B0', weight_before=500, weight_after=450),
+                                    self.users[0])
+        with self.assertRaises(HTTPException):
+            stock_service.stock_in(self.db, StockInRequest(chemical_id=chemical_id, bottle_no='B0', gross_weight=500),
+                                   self.users[0])
 
     def test_active_bottle_unique_constraint_and_delete_guard(self):
         loan = self.borrow()

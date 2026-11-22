@@ -127,6 +127,10 @@ class HazardCategoryTests(unittest.TestCase):
         app.dependency_overrides[get_db] = lambda: self.db
         chemical = self.create(ids=[item.id for item in self.hazards])
         chemical_id = chemical.id
+        bottle = stock_service.stock_in(self.db, StockInRequest(
+            chemical_id=chemical_id, bottle_no='TEST-BOTTLE', gross_weight=500,
+        ), self.users[0]).bottle
+        bottle_path = f'/chemicals/{chemical_id}/bottles/{bottle.id}'
 
         async def request(method, path, body=None, query=''):
             sent = []; consumed = False
@@ -154,7 +158,9 @@ class HazardCategoryTests(unittest.TestCase):
                     ('DELETE', f'/hazard-categories/{self.hazards[0].id}', None),
                     ('PUT', '/hazard-categories/order', {'ordered_ids': [item.id for item in self.hazards], 'previous_ids': [item.id for item in self.hazards]}),
                     ('PUT', '/categories/order', {'ordered_ids': [self.kind.id], 'previous_ids': [self.kind.id]}),
-                    ('PUT', f'/chemicals/{chemical_id}', {'hazard_category_ids': []})]:
+                    ('PUT', f'/chemicals/{chemical_id}', {'hazard_category_ids': []}),
+                    ('PATCH', bottle_path, {'current_weight': 400}),
+                    ('DELETE', bottle_path, None)]:
                     status, _ = asyncio.run(request(method, path, body)); self.assertEqual(status, 403)
         app.dependency_overrides[get_current_user] = lambda: self.users[0]
         ids_before = [item.id for item in self.hazards]
@@ -169,6 +175,14 @@ class HazardCategoryTests(unittest.TestCase):
         status, data = asyncio.run(request('GET', '/chemicals', query='&'.join(f'hazard_category_ids={item}' for item in ids)))
         self.assertEqual(status, 200); self.assertEqual(data['total'], 1)
         self.assertEqual(set(data['items'][0]['hazard_category_ids']), set(ids))
+        status, changed = asyncio.run(request('PATCH', bottle_path, {'current_weight': 400}))
+        self.assertEqual(status, 200)
+        self.assertEqual(changed['current_weight'], 400)
+        status, _ = asyncio.run(request('DELETE', bottle_path))
+        self.assertEqual(status, 204)
+        status, bottles = asyncio.run(request('GET', f'/chemicals/{chemical_id}/bottles'))
+        self.assertEqual(status, 200)
+        self.assertEqual(bottles, [])
         app.dependency_overrides.pop(get_current_user)
         status, _ = asyncio.run(request('GET', '/hazard-categories')); self.assertEqual(status, 401)
 

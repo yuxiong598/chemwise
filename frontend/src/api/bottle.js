@@ -8,6 +8,14 @@ export function getChemicalBottles(chemicalId, params) {
   return request.get(`/chemicals/${chemicalId}/bottles`, { params })
 }
 
+export function updateBottle(chemicalId, bottleId, data) {
+  return request.patch(`/chemicals/${chemicalId}/bottles/${bottleId}`, data)
+}
+
+export function deleteBottle(chemicalId, bottleId) {
+  return request.delete(`/chemicals/${chemicalId}/bottles/${bottleId}`)
+}
+
 /** 按瓶号查询试剂瓶 */
 export function getBottle(bottleNo) {
   return request.get(`/bottles/${encodeURIComponent(bottleNo)}`)

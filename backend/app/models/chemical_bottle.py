@@ -9,7 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Numeric, String, func, text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Numeric, String, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -55,6 +55,7 @@ class ChemicalBottle(Base):
         comment="状态：in_stock 在库 / borrowed 领用中 / empty 已用完 / scrapped 已报废",
     )
     remark: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="备注")
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), comment="创建时间"
     )

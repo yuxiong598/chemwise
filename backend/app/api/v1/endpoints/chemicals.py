@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.chemical_bottle import BottleStatus
-from app.schemas.bottle import BottleOut
+from app.schemas.bottle import BottleOut, BottleUpdate
 from app.schemas.chemical import ChemicalCreate, ChemicalOut, ChemicalPage, ChemicalUpdate
 from app.schemas.stock import StockCheckOut, StockRecalcAllOut, StockRecalcOut
 from app.services import chemical_service, stock_service
@@ -60,6 +60,27 @@ def list_bottles(
     db: Session = Depends(get_db),
 ):
     return stock_service.list_bottles(db, chemical_id, bottle_status)
+
+
+@router.patch(
+    "/{chemical_id}/bottles/{bottle_id}",
+    response_model=BottleOut,
+    summary="修改试剂瓶并同步库存",
+    dependencies=[Depends(require_admin)],
+)
+def update_bottle(chemical_id: int, bottle_id: int, body: BottleUpdate, db: Session = Depends(get_db)):
+    return stock_service.update_bottle(db, chemical_id, bottle_id, body)
+
+
+@router.delete(
+    "/{chemical_id}/bottles/{bottle_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除试剂瓶并同步库存",
+    dependencies=[Depends(require_admin)],
+)
+def delete_bottle(chemical_id: int, bottle_id: int, db: Session = Depends(get_db)):
+    stock_service.delete_bottle(db, chemical_id, bottle_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

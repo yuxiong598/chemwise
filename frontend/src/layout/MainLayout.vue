@@ -120,7 +120,7 @@ const menuList = computed(() => {
   return buildMenu(children)
 })
 
-// 面包屑：取当前匹配到的路由里带 title 的部分（首页 / 系统管理 / 化学品信息）
+// 面包屑：取当前匹配到的路由里带 title 的部分（首页 / 系统管理 / 台账管理）
 const breadcrumbs = computed(() =>
   route.matched
     .filter((record) => record.meta?.title)

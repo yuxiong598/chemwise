@@ -84,21 +84,19 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createChemical, updateChemical } from '@/api/chemical'
 import { formatWeight } from '@/utils/format'
 import ChemicalPropertyFields from '@/components/ChemicalPropertyFields.vue'
 import { propertyError } from '@/utils/chemicalProperties'
-import { getHazardCategories } from '@/api/hazardCategory'
-const hazardCategories = ref([])
-onMounted(async () => { try { hazardCategories.value = await getHazardCategories() } catch { /* 请求层提示 */ } })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   // 编辑时传入整行数据；新增时为 null
   chemical: { type: Object, default: null },
-  categories: { type: Array, default: () => [] }
+  categories: { type: Array, default: () => [] },
+  hazardCategories: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['update:modelValue', 'success'])
@@ -120,7 +118,7 @@ const form = reactive({
 
 const stockTip = computed(() =>
   props.chemical
-    ? `当前库存 ${formatWeight(props.chemical.stock)}（带瓶质量），库存只能通过出入库修改`
+    ? `当前库存 ${formatWeight(props.chemical.stock)}（带瓶质量），按试剂瓶记录汇总`
     : ''
 )
 
@@ -193,8 +191,9 @@ async function handleSubmit() {
       min_stock: form.min_stock
     }
 
-    if (props.chemical) {
-      await updateChemical(props.chemical.id, payload)
+    const chemicalId = props.chemical?.id
+    if (chemicalId != null) {
+      await updateChemical(chemicalId, payload)
       ElMessage.success('化学品已更新')
     } else {
       await createChemical(payload)
@@ -202,7 +201,7 @@ async function handleSubmit() {
     }
 
     emit('update:modelValue', false)
-    emit('success')
+    emit('success', chemicalId)
   } catch {
     // 错误提示已由 request.js 统一弹出
   } finally {

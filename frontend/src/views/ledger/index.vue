@@ -5,7 +5,7 @@
         <el-form-item label="关键字">
           <el-input
             v-model.trim="query.keyword"
-            placeholder="化学品名称 / CAS 号"
+            placeholder="中文名 / 英文名 / CAS 号"
             clearable
             style="width: 240px"
             @keyup.enter="handleSearch"
@@ -37,7 +37,12 @@
 
     <el-card shadow="never">
       <template #header>
-        <span>化学品台账</span>
+        <div class="card-header">
+          <span>{{ canManage ? '台账管理' : '化学品台账' }}</span>
+          <el-button v-if="canManage" type="primary" :icon="Plus" @click="openChemicalForm()">
+            新增化学品
+          </el-button>
+        </div>
       </template>
 
       <el-table
@@ -115,6 +120,15 @@
                   <el-table-column label="最近更新" min-width="170">
                     <template #default="{ row: bottle }">{{ formatDateTime(bottle.updated_at) }}</template>
                   </el-table-column>
+                  <el-table-column v-if="canManage" label="操作" width="130" fixed="right">
+                    <template #default="{ row: bottle }">
+                      <span v-if="bottle.status === 'borrowed'" class="chem-en">归还后可操作</span>
+                      <template v-else>
+                        <el-button link type="primary" @click="openBottleForm(bottle)">编辑</el-button>
+                        <el-button link type="danger" @click="removeBottle(bottle)">删除</el-button>
+                      </template>
+                    </template>
+                  </el-table-column>
                 </el-table>
 
                 <el-empty v-else description="该品种暂无瓶记录，先做一次入库" :image-size="60" />
@@ -154,10 +168,16 @@
             <el-tag v-else type="success" effect="light">正常</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140">
+        <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="userStore.isAdmin" link type="primary" @click="goInbound(row)">入库</el-button>
-            <el-button link type="primary" @click="goOutbound(row)">领用</el-button>
+            <template v-if="canManage">
+              <el-button link type="primary" @click="openChemicalForm(row)">编辑</el-button>
+              <el-button link type="danger" @click="removeChemical(row)">删除</el-button>
+            </template>
+            <template v-else>
+              <el-button v-if="userStore.isAdmin" link type="primary" @click="goInbound(row)">入库</el-button>
+              <el-button link type="primary" @click="goOutbound(row)">领用</el-button>
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -173,29 +193,54 @@
         />
       </div>
     </el-card>
+
+    <template v-if="canManage">
+      <ChemicalForm
+        v-model="chemicalFormVisible"
+        :chemical="editingChemical"
+        :categories="categories"
+        :hazard-categories="hazardCategories"
+        @success="refreshChemical"
+      />
+      <BottleForm
+        v-model="bottleFormVisible"
+        :bottle="editingBottle"
+        :status-labels="bottleStatusLabel"
+        @success="refreshChemical"
+      />
+    </template>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Loading, Refresh, Search } from '@element-plus/icons-vue'
-import { getChemicals, getStockCheck, recalcStock } from '@/api/chemical'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Loading, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { deleteChemical, getChemicals, getStockCheck, recalcStock } from '@/api/chemical'
 import { getCategories } from '@/api/category'
 import { getHazardCategories } from '@/api/hazardCategory'
-import { getChemicalBottles } from '@/api/bottle'
+import { deleteBottle, getChemicalBottles } from '@/api/bottle'
 import { useUserStore } from '@/store/user'
 import { formatDateTime, formatWeight } from '@/utils/format'
+import ChemicalForm from '@/views/chemical/ChemicalForm.vue'
+import BottleForm from './BottleForm.vue'
 
+const props = defineProps({ manage: Boolean })
 const router = useRouter()
 const userStore = useUserStore()
+const canManage = computed(() => props.manage && userStore.isAdmin)
 
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
 const categories = ref([])
 const hazardCategories = ref([])
+const chemicalFormVisible = ref(false)
+const editingChemical = ref(null)
+const bottleFormVisible = ref(false)
+const editingBottle = ref(null)
+let listRequest = 0
 
 const bottleMap = reactive({})
 const bottleLoading = reactive({})
@@ -226,6 +271,7 @@ const query = reactive({
 })
 
 async function fetchList() {
+  const requestId = ++listRequest
   loading.value = true
   try {
     const params = { page: query.page, size: query.size }
@@ -235,12 +281,15 @@ async function fetchList() {
     if (query.low_stock) params.low_stock = true
 
     const data = await getChemicals(params)
+    if (requestId !== listRequest) return
     list.value = data.items || []
     total.value = data.total || 0
+    const lastPage = Math.max(1, Math.ceil(total.value / query.size))
+    if (query.page > lastPage) query.page = lastPage
   } catch {
     // request.js 已提示
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 
@@ -287,13 +336,71 @@ async function handleRecalc(chemicalId) {
   try {
     const data = await recalcStock(chemicalId)
     ElMessage.success(`库存已按瓶重算，差异 ${signedWeight(data.diff)}`)
-    await fetchList()
-    await Promise.all([loadBottles(chemicalId), loadStockCheck(chemicalId)])
+    await refreshChemical(chemicalId)
   } catch {
     // request.js 已提示
   } finally {
     recalcLoading[chemicalId] = false
   }
+}
+
+function openChemicalForm(chemical = null) {
+  editingChemical.value = chemical
+  chemicalFormVisible.value = true
+}
+
+function openBottleForm(bottle) {
+  editingBottle.value = bottle
+  bottleFormVisible.value = true
+}
+
+async function refreshChemical(chemicalId) {
+  const requests = [fetchList()]
+  if (chemicalId != null && chemicalId in stockCheckMap) {
+    requests.push(loadStockCheck(chemicalId))
+  }
+  if (chemicalId != null && chemicalId in bottleMap) {
+    requests.push(loadBottles(chemicalId))
+  }
+  await Promise.all(requests)
+}
+
+async function removeChemical(chemical) {
+  if (!await confirmDelete(
+    `确定删除「${chemical.chinese_name}」吗？删除后该品种及其试剂瓶将从台账移除，历史记录仍保留。`
+  )) return
+
+  try {
+    await deleteChemical(chemical.id)
+    delete bottleMap[chemical.id]
+    delete stockCheckMap[chemical.id]
+    ElMessage.success('化学品已删除')
+    await fetchList()
+  } catch {
+    // request.js 已提示
+  }
+}
+
+async function removeBottle(bottle) {
+  if (!await confirmDelete(
+    `确定删除试剂瓶「${bottle.bottle_no}」吗？删除后会重新汇总该品种的库存，历史记录仍保留。`
+  )) return
+
+  try {
+    await deleteBottle(bottle.chemical_id, bottle.id)
+    ElMessage.success('试剂瓶已删除')
+    await refreshChemical(bottle.chemical_id)
+  } catch {
+    // request.js 已提示
+  }
+}
+
+function confirmDelete(message) {
+  return ElMessageBox.confirm(message, '确认删除', {
+    type: 'warning',
+    confirmButtonText: '删除',
+    cancelButtonText: '取消'
+  }).then(() => true, () => false)
 }
 
 function signedWeight(value) {
@@ -334,6 +441,12 @@ onMounted(() => {
 .hazard-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .search-card {
   margin-bottom: 16px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .chem-name {

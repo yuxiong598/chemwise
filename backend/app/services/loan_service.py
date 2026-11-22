@@ -61,13 +61,10 @@ def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=Tr
     return LoanPage(items=[_out(row) for row in rows], total=total, page=page, size=size)
 
 
-def _lock_bottle(db, bottle_no):
-    bottle = bottle_crud.get_bottle_by_no(db, bottle_no)
-    if bottle is None:
-        raise HTTPException(404, "试剂瓶不存在")
+def _lock_bottle(db, chemical_id, bottle_id):
     # 与原库存业务保持品种 -> 瓶 -> 领用单的加锁顺序。
-    chemical = chemical_crud.get_chemical_for_update(db, bottle.chemical_id)
-    bottle = bottle_crud.get_bottle_by_no(db, bottle_no, for_update=True)
+    chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
+    bottle = bottle_crud.get_bottle_for_update(db, bottle_id, chemical_id)
     if chemical is None or bottle is None:
         raise HTTPException(404, "试剂瓶或化学品不存在")
     return chemical, bottle
@@ -75,7 +72,13 @@ def _lock_bottle(db, bottle_no):
 
 def borrow(db: Session, body: BorrowRequest, operator: User) -> LoanOut:
     try:
-        chemical, bottle = _lock_bottle(db, body.bottle_no)
+        found = bottle_crud.get_bottle_by_no(db, body.bottle_no)
+        if found is None or found.is_deleted:
+            raise HTTPException(404, "试剂瓶不存在")
+        bottle_no = found.bottle_no
+        chemical, bottle = _lock_bottle(db, found.chemical_id, found.id)
+        if bottle.is_deleted or bottle.bottle_no != bottle_no:
+            raise HTTPException(404, "试剂瓶不存在")
         previous = db.scalar(select(ChemicalLoan).where(ChemicalLoan.request_id == str(body.request_id)).with_for_update())
         if previous is not None:
             if (previous.borrower_id != operator.id or previous.bottle_id != bottle.id
@@ -110,8 +113,7 @@ def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
         loan = db.get(ChemicalLoan, body.loan_id)
         if loan is None:
             raise HTTPException(404, "领用记录不存在")
-        bottle = db.get(ChemicalBottle, loan.bottle_id)
-        chemical, bottle = _lock_bottle(db, bottle.bottle_no)
+        chemical, bottle = _lock_bottle(db, loan.chemical_id, loan.bottle_id)
         loan = db.scalar(select(ChemicalLoan).where(ChemicalLoan.id == body.loan_id)
                          .with_for_update().execution_options(populate_existing=True))
         if loan.active_bottle_id is None:
