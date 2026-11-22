@@ -4,12 +4,10 @@
       <div class="pending-header">
         <div class="pending-title">
           <h2>{{ userStore.isStudent ? '我的待归还' : '待归还' }}</h2>
-          <span v-if="hasLoaded" class="pending-count">{{ total }} 瓶</span>
+          <el-tag v-if="hasLoaded" :type="total > 0 ? 'danger' : 'info'" class="pending-count">{{ total }} 瓶</el-tag>
         </div>
         <el-button
           v-if="total > 0 || expanded"
-          link
-          type="primary"
           :aria-expanded="expanded"
           aria-controls="pending-loan-list"
           @click="toggleExpanded"
@@ -27,6 +25,8 @@
         v-if="!failed || items.length"
         v-loading="loading"
         :data="items"
+        border
+        row-class-name="pending-row"
         :max-height="expanded ? 440 : undefined"
         :empty-text="hasLoaded ? '暂无待归还的试剂瓶' : '正在加载…'"
         class="pending-table"
@@ -112,19 +112,15 @@ onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
 </script>
 
 <style scoped>
-.pending-card {
-  min-width: 0;
-  --el-card-border-color: #dce3ec;
-  --el-card-border-radius: 10px;
-  --el-card-padding: 16px;
-}
-
+.pending-card { min-width: 0; }
 .pending-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.pending-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.pending-title h2 { margin: 0; color: #182334; font-size: 20px; }
-.pending-count { color: #515d6d; font-size: 14px; white-space: nowrap; }
-.pending-table { --el-table-header-bg-color: #eff3f8; --el-table-header-text-color: #26364a; }
-.pending-table :deep(.el-table__cell) { padding-top: 12px; padding-bottom: 12px; }
+.pending-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pending-title h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+.pending-table :deep(.pending-row > .el-table__cell) {
+  background-color: var(--el-color-danger-light-9);
+  color: #b42318;
+  --el-table-row-hover-bg-color: var(--el-color-danger-light-8);
+}
 .load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; color: #80511e; }
 .pagination { margin-top: 16px; justify-content: flex-end; }
 </style>
