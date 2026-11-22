@@ -59,7 +59,7 @@ def require_face_verified(current_user: User = Depends(get_current_user),
                           db: Session = Depends(get_db)) -> User:
     from app.services.face_service import is_verified
     if not is_verified(db, current_user, claims):
-        raise HTTPException(403, '请先到首页完成人脸身份验证，再办理出入库',
+        raise HTTPException(403, '请先完成人脸身份验证，再办理出入库',
                             headers={'X-Face-Verification': 'required'})
     return current_user
 

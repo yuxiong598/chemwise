@@ -77,7 +77,6 @@ service.interceptors.response.use(
     } else if (status === 403 && error.response?.headers?.['x-face-verification'] === 'required') {
       useUserStore().faceVerified = false
       ElMessage.warning(message)
-      router.replace({ path: '/dashboard', query: { verify: '1' } })
     } else if (!error.config?.inlineError) {
       ElMessage.error(message)
     }

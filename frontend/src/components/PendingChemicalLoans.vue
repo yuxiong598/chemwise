@@ -1,58 +1,130 @@
 <template>
   <el-card shadow="never" class="pending-card">
     <template #header>
-      <div class="pending-header"><span>化学品领用状态 <el-tag type="danger">未归还 {{ total }} 瓶</el-tag></span><el-button :loading="loading" @click="refresh">刷新</el-button></div>
+      <div class="pending-header">
+        <div class="pending-title">
+          <h2>{{ userStore.isStudent ? '我的待归还' : '待归还' }}</h2>
+          <span v-if="hasLoaded" class="pending-count">{{ total }} 瓶</span>
+        </div>
+        <el-button
+          v-if="total > 0 || expanded"
+          link
+          type="primary"
+          :aria-expanded="expanded"
+          aria-controls="pending-loan-list"
+          @click="toggleExpanded"
+        >
+          {{ expanded ? '收起' : '查看全部' }}
+        </el-button>
+      </div>
     </template>
-    <el-alert v-if="failed" type="warning" :closable="false" show-icon title="领用状态更新失败，当前显示的是上次结果，请刷新重试。" />
-    <el-table v-loading="loading" :data="items" :max-height="360" border row-class-name="pending-row" empty-text="当前没有未归还的化学品">
-      <el-table-column label="状态" width="100"><template #default><el-tag type="danger" effect="dark">未归还</el-tag></template></el-table-column>
-      <el-table-column prop="chemical_name" label="化学品" min-width="150" />
-      <el-table-column prop="bottle_no" label="瓶号" min-width="150" />
-      <el-table-column prop="specification" label="规格" min-width="100" />
-      <el-table-column prop="purity" label="纯度" min-width="100" />
-      <el-table-column prop="borrower_name" label="领用人" min-width="100" />
-      <el-table-column label="领用时间" min-width="170"><template #default="{ row }">{{ formatDateTime(row.borrowed_at) }}</template></el-table-column>
-      <el-table-column label="操作" width="90" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="goReturn(row)">办理归还</el-button></template></el-table-column>
-    </el-table>
-    <el-pagination v-if="total > 20" v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" class="pagination" @current-change="refresh" />
+    <div id="pending-loan-list">
+      <div v-if="failed" class="load-error" role="status">
+        <span>{{ hasLoaded ? '待归还记录更新失败' : '暂时无法加载待归还记录' }}</span>
+        <el-button link type="primary" :loading="loading" @click="refresh()">重试</el-button>
+      </div>
+      <el-table
+        v-if="!failed || items.length"
+        v-loading="loading"
+        :data="items"
+        :max-height="expanded ? 440 : undefined"
+        :empty-text="hasLoaded ? '暂无待归还的试剂瓶' : '正在加载…'"
+        class="pending-table"
+      >
+        <el-table-column prop="chemical_name" label="化学品" min-width="135" show-overflow-tooltip />
+        <el-table-column prop="bottle_no" label="瓶号" min-width="210" show-overflow-tooltip />
+        <el-table-column v-if="expanded" prop="specification" label="规格" min-width="90" show-overflow-tooltip />
+        <el-table-column v-if="expanded" prop="purity" label="纯度" min-width="85" show-overflow-tooltip />
+        <el-table-column v-if="!userStore.isStudent" prop="borrower_name" label="领用人" min-width="90" show-overflow-tooltip />
+        <el-table-column label="领用时间" min-width="155">
+          <template #default="{ row }">{{ formatDateTime(row.borrowed_at).slice(0, 16) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="goReturn(row)">办理归还</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-if="expanded && total > pageSize"
+        v-model:current-page="page"
+        :page-size="pageSize"
+        :total="total"
+        layout="total, prev, pager, next"
+        class="pagination"
+        @current-change="refresh()"
+      />
+    </div>
   </el-card>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getChemicalLoans } from '@/api/stock'
+import { useUserStore } from '@/store/user'
 import { formatDateTime } from '@/utils/format'
 
 const router = useRouter()
+const userStore = useUserStore()
+const previewSize = 5
 const items = ref([]), total = ref(0), page = ref(1), loading = ref(false), failed = ref(false)
+const hasLoaded = ref(false)
+const expanded = ref(false)
+const pageSize = computed(() => expanded.value ? 20 : previewSize)
 let timer, alive = true, epoch = 0
-async function refresh() {
+
+async function refresh(showLoading = true) {
   clearTimeout(timer)
   const version = ++epoch
-  loading.value = true
+  if (showLoading) loading.value = true
   try {
-    const data = await getChemicalLoans({ active_only: true, page: page.value, size: 20 })
+    const data = await getChemicalLoans({ active_only: true, page: page.value, size: pageSize.value })
     if (!alive || version !== epoch) return
-    const lastPage = Math.max(1, Math.ceil(data.total / 20))
-    if (page.value > lastPage) { page.value = lastPage; return await refresh() }
-    items.value = data.items; total.value = data.total; failed.value = false
+    const lastPage = Math.max(1, Math.ceil(data.total / pageSize.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      return await refresh(showLoading)
+    }
+    items.value = data.items
+    total.value = data.total
+    hasLoaded.value = true
+    failed.value = false
   } catch { if (alive && version === epoch) failed.value = true }
   finally {
     if (alive && version === epoch) {
       loading.value = false
-      timer = setTimeout(refresh, 15000)
+      timer = setTimeout(() => refresh(false), 15000)
     }
   }
 }
+
+function toggleExpanded() {
+  if (expanded.value) items.value = page.value === 1 ? items.value.slice(0, previewSize) : []
+  expanded.value = !expanded.value
+  page.value = 1
+  return refresh()
+}
+
 function goReturn(row) { router.push({ path: '/return', query: { chemical_id: row.chemical_id, bottle_no: row.bottle_no, loan_id: row.id } }) }
 onMounted(refresh)
 onUnmounted(() => { alive = false; epoch++; clearTimeout(timer) })
 </script>
 
 <style scoped>
-.pending-card { margin-top: 20px; }
+.pending-card {
+  min-width: 0;
+  --el-card-border-color: #dce3ec;
+  --el-card-border-radius: 10px;
+  --el-card-padding: 16px;
+}
+
 .pending-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pending-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pending-title h2 { margin: 0; color: #182334; font-size: 20px; }
+.pending-count { color: #515d6d; font-size: 14px; white-space: nowrap; }
+.pending-table { --el-table-header-bg-color: #eff3f8; --el-table-header-text-color: #26364a; }
+.pending-table :deep(.el-table__cell) { padding-top: 12px; padding-bottom: 12px; }
+.load-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; color: #80511e; }
 .pagination { margin-top: 16px; justify-content: flex-end; }
-:deep(.pending-row td.el-table__cell) { background: #fef0f0; color: #b42318; }
 </style>

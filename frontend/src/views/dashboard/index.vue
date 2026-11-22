@@ -1,65 +1,128 @@
 <template>
-  <div>
-    <DemoNotice class="dashboard-notice" />
-    <el-card shadow="never">
-      <template #header>
-        <span>欢迎使用化学品智能管理系统</span>
-      </template>
-
-      <el-descriptions v-if="userInfo" :column="2" border>
-        <el-descriptions-item label="用户名">{{ userInfo.username }}</el-descriptions-item>
-        <el-descriptions-item label="姓名">{{ userInfo.real_name || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="角色">
-          <el-tag>{{ userStore.roleLabel }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="人脸录入">
-          <el-tag :type="userInfo.face_registered ? 'success' : 'info'">
-            {{ userInfo.face_registered ? '已录入' : '未录入' }}
-          </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="注册时间">{{ userInfo.created_at }}</el-descriptions-item>
-      </el-descriptions>
-    </el-card>
-    <el-card shadow="never" class="identity-card">
-      <template #header>人脸识别 · 本次登录身份验证</template>
-      <p>当前操作人：<strong>{{ userInfo?.real_name || userInfo?.username }}</strong></p>
-      <el-alert v-if="userStore.faceVerified" type="success" :closable="false"
-        :title="userStore.loginMethod === 'face' ? '已通过刷脸登录，无需再次验证' : '本次登录已验证，办理多次出入库无需重复刷脸'" />
-      <template v-else>
-        <el-alert type="info" title="请先在首页验证当前账号身份，验证后才能办理出入库" :closable="false" />
-        <template v-if="!userInfo?.face_registered">
-          <p>此账号尚未录入人脸，请联系管理员在“系统管理 → 用户管理”中录入。</p>
-          <el-button v-if="userStore.isAdmin" @click="router.push('/system/users')">前往用户管理录入人脸</el-button>
-        </template>
-        <FaceCapture v-else :key="userInfo.id" mode="verify" @success="acceptVerification" />
-      </template>
+  <div class="dashboard">
+    <section aria-labelledby="quick-actions-title">
+      <h1 id="quick-actions-title">快捷操作</h1>
       <div class="quick-actions">
-        <el-button v-if="userStore.isAdmin" type="primary" @click="router.push('/inbound')">化学品入库</el-button>
-        <el-button type="primary" @click="router.push('/borrow')">化学品领用</el-button>
-        <el-button type="success" @click="router.push('/return')">化学品归还</el-button>
+        <RouterLink v-for="action in actions" :key="action.path" :to="action.path" class="quick-action">
+          <el-icon class="action-icon" :size="26"><component :is="action.icon" /></el-icon>
+          <span>{{ action.label }}</span>
+          <el-icon class="action-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+        </RouterLink>
       </div>
-    </el-card>
+      <p v-if="!userStore.faceVerified" class="identity-hint">
+        {{ userStore.userInfo?.face_registered
+          ? '办理业务时，请在操作页完成人脸验证。'
+          : userStore.isAdmin ? '当前账号尚未录入人脸。' : '办理业务前需录入人脸，请联系管理员。' }}
+        <RouterLink v-if="userStore.isAdmin && !userStore.userInfo?.face_registered" to="/system/users">
+          前往用户管理
+        </RouterLink>
+      </p>
+    </section>
     <PendingChemicalLoans />
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { ArrowRight, DataBoard, Download, RefreshLeft, Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import DemoNotice from '@/components/DemoNotice.vue'
-import FaceCapture from '@/components/FaceCapture.vue'
 import PendingChemicalLoans from '@/components/PendingChemicalLoans.vue'
 
 const userStore = useUserStore()
-const userInfo = computed(() => userStore.userInfo)
-const router = useRouter()
-function acceptVerification(result) { userStore.acceptSession(result); ElMessage.success('身份验证成功，本次登录可办理出入库') }
+const actions = computed(() => [
+  ...(userStore.isAdmin ? [{ path: '/inbound', label: '入库', icon: Download }] : []),
+  { path: '/borrow', label: '领用', icon: Upload },
+  { path: '/return', label: '归还', icon: RefreshLeft },
+  { path: '/ledger', label: '查看台账', icon: DataBoard }
+])
 </script>
 
 <style scoped>
-.dashboard-notice { margin-bottom: 12px; }
-.identity-card { margin-top: 20px; }
-.quick-actions { display: flex; gap: 12px; margin-top: 16px; }
+.dashboard {
+  display: grid;
+  gap: 28px;
+  min-width: 0;
+  padding: 8px 8px 0;
+  container-type: inline-size;
+}
+
+h1 {
+  margin: 0 0 16px;
+  color: #182334;
+  font-size: 24px;
+  line-height: 1.4;
+}
+
+.quick-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.quick-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  min-height: 96px;
+  padding: 16px;
+  border: 1px solid #dce3ec;
+  border-radius: 10px;
+  background: #fff;
+  color: #182334;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.quick-action:hover,
+.quick-action:focus-visible {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary-dark-2);
+}
+
+.quick-action:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
+.action-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary-dark-2);
+}
+
+.action-arrow {
+  flex: none;
+  margin-left: auto;
+  color: #687588;
+}
+
+.identity-hint {
+  margin: 12px 0 0;
+  color: #515d6d;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.identity-hint a {
+  color: var(--el-color-primary-dark-2);
+}
+
+@container (max-width: 760px) {
+  .quick-actions {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 360px) {
+  .quick-actions {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

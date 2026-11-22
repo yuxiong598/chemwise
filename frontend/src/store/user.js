@@ -25,6 +25,7 @@ export const useUserStore = defineStore('user', {
   getters: {
     isLoggedIn: (state) => !!state.token,
     isAdmin: (state) => state.userInfo?.role === 'admin',
+    isStudent: (state) => state.userInfo?.role === 'student',
     roleLabel: (state) => ROLE_LABELS[state.userInfo?.role] || ''
   },
 

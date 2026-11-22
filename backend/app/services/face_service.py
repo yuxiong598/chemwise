@@ -85,7 +85,7 @@ def login_by_face(db, encoded):
     if not ranked or scores[ranked[0]] < settings.FACE_COSINE_THRESHOLD:
         raise HTTPException(403, '未能匹配已启用的账号，请重拍或使用账号密码登录')
     if len(ranked) > 1 and scores[ranked[0]] - scores[ranked[1]] < settings.FACE_LOGIN_MARGIN:
-        raise HTTPException(403, '人脸匹配结果不明确，请使用账号密码登录后在首页验证')
+        raise HTTPException(403, '人脸匹配结果不明确，请使用账号密码登录，在办理业务时验证身份')
     best = ranked[0]
     return _response(people[best], versions[best], method='face')
 

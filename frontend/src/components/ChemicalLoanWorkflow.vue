@@ -219,6 +219,8 @@ const { cancel: cancelOperation, canceling } = useStockDraft({
   mode, labelRef, submitting, finished: () => currentStep.value === 3,
   snapshot: () => ({ form: { ...form }, currentStep: currentStep.value, chemical: selectedChemical.value, selectedBottle: selectedBottle.value, selectedLoan: selectedLoan.value, result: result.value }),
   restore: saved => {
+    const savedLoan = saved.result || saved.selectedLoan
+    if (returning && userStore.isStudent && savedLoan && savedLoan.borrower_id !== userStore.userInfo.id) return
     Object.assign(form, saved.form); currentStep.value = saved.currentStep || 0
     selectedChemical.value = saved.chemical || null; selectedBottle.value = saved.selectedBottle || null
     selectedLoan.value = saved.selectedLoan || null; result.value = saved.result || null; restoredDraft.value = true

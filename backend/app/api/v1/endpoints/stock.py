@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_face_verified, require_verified_admin
 from app.core.database import get_db
 from app.models.stock_record import StockRecordType
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.stock import (
     StockInRequest,
     StockInResponse,
@@ -31,16 +31,19 @@ def borrow_chemical(body: BorrowRequest, db: Session = Depends(get_db), current_
     return loan_service.borrow(db, body, current_user)
 
 
-@router.post('/return', response_model=LoanOut, summary='化学品归还（所有已验脸用户，可代还）')
+@router.post('/return', response_model=LoanOut, summary='化学品归还（学生归还本人领用单，教师和管理员可代还）')
 def return_chemical(body: ReturnRequest, db: Session = Depends(get_db), current_user: User = Depends(require_face_verified)):
     return loan_service.return_loan(db, body, current_user)
 
 
-@router.get('/loans', response_model=LoanPage, summary='领用状态列表', dependencies=[Depends(get_current_user)])
+@router.get('/loans', response_model=LoanPage, summary='领用状态列表（学生仅查询本人领用单）')
 def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
                chemical_id: int | None = Query(None, ge=1), active_only: bool = True,
-               db: Session = Depends(get_db)):
-    return loan_service.list_loans(db, page=page, size=size, chemical_id=chemical_id, active_only=active_only)
+               db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    borrower_id = current_user.id if current_user.role == UserRole.STUDENT else None
+    return loan_service.list_loans(
+        db, page=page, size=size, chemical_id=chemical_id, active_only=active_only, borrower_id=borrower_id,
+    )
 
 
 @router.post(

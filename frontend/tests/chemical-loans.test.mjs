@@ -21,7 +21,7 @@ function loadComponent(name, deps, props = {}) {
   return { state, dispose: () => unmounted.forEach(fn => fn()), mount: async () => { for (const fn of mounted) await fn() } }
 }
 
-function workflow(mode, saved = null) {
+function workflow(mode, saved = null, userInfo = null) {
   const chemical = { id: 1, chinese_name: '试剂' }
   const bottle = { id: 10, bottle_no: 'B10', chemical_id: 1, tare_weight: 100, current_weight: 600, status: 'in_stock' }
   const loan = { id: 20, chemical_id: 1, bottle_id: 10, bottle_no: 'B10', borrower_name: '学生甲', weight_before: 600, tare_weight: 100 }
@@ -45,7 +45,7 @@ function workflow(mode, saved = null) {
       borrowChemical: async body => { calls.push(['borrow', body]); return onBorrow(body) },
       returnChemical: async body => { calls.push(['return', body]); return { ...loan, quantity: 600 - body.weight_after, status: 'returned', is_empty: body.is_empty } }
     },
-    '@/store/user': { useUserStore: () => ({ logout() {} }) },
+    '@/store/user': { useUserStore: () => ({ userInfo, isStudent: userInfo?.role === 'student', logout() {} }) },
     '@/utils/format': { formatDateTime: value => value, formatWeight: value => value }
   }, { mode })
   return { ...f, calls, warnings, chemical, bottle, loan, route, options: () => draftOptions, borrowApi: fn => { onBorrow = fn } }
@@ -137,11 +137,71 @@ test('decoded school QR selects the exact bottle in both loan workflows', async 
   }
 })
 
+test('a student cannot restore another student’s return draft or result', () => {
+  const draft = { form: { chemical_id: 1 }, currentStep: 2, selectedLoan: { id: 20, borrower_id: 2 } }
+  const completed = { form: { chemical_id: 1 }, currentStep: 3, result: { id: 20, borrower_id: 2 } }
+  for (const saved of [draft, completed]) {
+    const otherStudent = workflow('return', saved, { id: 1, role: 'student' })
+    const borrower = workflow('return', saved, { id: 2, role: 'student' })
+    const teacher = workflow('return', saved, { id: 3, role: 'teacher' })
+    try {
+      assert.equal(otherStudent.state.currentStep.value, 0)
+      assert.equal(otherStudent.state.selectedLoan.value, null)
+      assert.equal(otherStudent.state.result.value, null)
+      assert.equal(borrower.state.currentStep.value, saved.currentStep)
+      assert.equal(teacher.state.currentStep.value, saved.currentStep)
+    } finally {
+      otherStudent.dispose()
+      borrower.dispose()
+      teacher.dispose()
+    }
+  }
+})
+
+test('dashboard previews five loans, expands with pagination, and resets to the first page on collapse', async () => {
+  const calls = [], navigations = []
+  const loans = Array.from({ length: 22 }, (_, index) => ({
+    id: index + 1, chemical_id: 3, bottle_no: `B${index + 1}`
+  }))
+  const f = loadComponent('PendingChemicalLoans', {
+    'vue-router': { useRouter: () => ({ push: target => navigations.push(target) }) },
+    '@/api/stock': { getChemicalLoans: async (params) => {
+      calls.push(params)
+      const start = (params.page - 1) * params.size
+      return { items: loans.slice(start, start + params.size), total: loans.length }
+    } },
+    '@/store/user': { useUserStore: () => ({ isStudent: true }) },
+    '@/utils/format': { formatDateTime: value => value }
+  })
+  try {
+    await f.state.refresh()
+    assert.equal(f.state.total.value, 22)
+    assert.deepEqual(f.state.items.value, loans.slice(0, 5))
+    await f.state.toggleExpanded()
+    assert.deepEqual(f.state.items.value, loans.slice(0, 20))
+
+    f.state.page.value = 2
+    await f.state.refresh()
+    f.state.goReturn(f.state.items.value[0])
+    assert.deepEqual(navigations, [{ path: '/return', query: { chemical_id: 3, bottle_no: 'B21', loan_id: 21 } }])
+
+    await f.state.toggleExpanded()
+    assert.deepEqual(f.state.items.value, loans.slice(0, 5))
+    assert.deepEqual(calls, [
+      { active_only: true, page: 1, size: 5 },
+      { active_only: true, page: 1, size: 20 },
+      { active_only: true, page: 2, size: 20 },
+      { active_only: true, page: 1, size: 5 }
+    ])
+  } finally { f.dispose() }
+})
+
 test('dashboard removes returned loans on refresh and ignores older responses', async () => {
   let response = { items: [{ id: 1 }], total: 1 }, api = async () => response
   const f = loadComponent('PendingChemicalLoans', {
     'vue-router': { useRouter: () => ({ push() {} }) },
     '@/api/stock': { getChemicalLoans: (...args) => api(...args) },
+    '@/store/user': { useUserStore: () => ({ isStudent: true }) },
     '@/utils/format': { formatDateTime: value => value }
   })
   try {

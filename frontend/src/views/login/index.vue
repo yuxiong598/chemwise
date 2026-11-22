@@ -88,7 +88,7 @@ async function handleLogin() {
   try {
     await userStore.login(form.username, form.password)
     ElMessage.success('登录成功')
-    // 密码登录先到首页，验证身份后才可办理出入库。
+    // 密码登录后在办理业务时验证身份。
     router.replace('/dashboard')
   } catch {
     // 错误提示已由 request.js 统一弹出，这里只清空密码

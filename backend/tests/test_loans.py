@@ -67,12 +67,13 @@ class LoanTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught: self.borrow()
         self.assertEqual(caught.exception.status_code, 409)
 
-    def test_all_roles_can_borrow_and_return_on_behalf(self):
-        for user in self.users:
-            loan = self.borrow(user=user)
-            returned = self.finish(loan, weight='600', user=self.users[-1])
-            self.assertEqual(returned.borrower_id, user.id)
-            self.assertEqual(returned.returned_by_id, self.users[-1].id)
+    def test_teacher_and_admin_can_return_on_behalf_of_student(self):
+        student = next(user for user in self.users if user.role == UserRole.STUDENT)
+        for operator in (user for user in self.users if user.role != UserRole.STUDENT):
+            loan = self.borrow(user=student)
+            returned = self.finish(loan, weight='600', user=operator)
+            self.assertEqual(returned.borrower_id, student.id)
+            self.assertEqual(returned.returned_by_id, operator.id)
             self.assertEqual(returned.quantity, 0)
             self.assertEqual(loan_service.list_loans(self.db).total, 0)
 
@@ -204,7 +205,7 @@ class LoanTests(unittest.TestCase):
 
         app.dependency_overrides[get_db] = database
 
-        async def request(method, path, body=None):
+        async def request(method, path, body=None, query=''):
             sent = []
             consumed = False
             payload = json.dumps(body).encode() if body is not None else b''
@@ -217,7 +218,7 @@ class LoanTests(unittest.TestCase):
             async def send(message):
                 sent.append(message)
             await asyncio.wait_for(app({'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.4'}, 'http_version': '1.1', 'method': method,
-                       'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': b'',
+                       'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': query.encode(),
                        'headers': [(b'content-type', b'application/json')], 'server': ('test', 80), 'client': ('test', 1)}, receive, send), timeout=10)
             status = next(message['status'] for message in sent if message['type'] == 'http.response.start')
             data = b''.join(message.get('body', b'') for message in sent if message['type'] == 'http.response.body')
@@ -238,6 +239,36 @@ class LoanTests(unittest.TestCase):
             status, _ = asyncio.run(request('POST', '/stock/borrow', {
                 'request_id': str(uuid4()), 'bottle_no': 'B0', 'weight_before': 600}))
             self.assertEqual(status, 403)
+
+        first_student = next(user for user in self.users if user.role == UserRole.STUDENT)
+        second_student = User(username='another_student', password_hash='test', role=UserRole.STUDENT)
+        self.db.add(second_student)
+        self.db.commit()
+        first = self.borrow('B0', first_student)
+        second = self.borrow('B1', second_student)
+        for student, own, other in [(first_student, first, second), (second_student, second, first)]:
+            app.dependency_overrides[get_current_user] = lambda: student
+            app.dependency_overrides[get_current_claims] = lambda: {'sub': str(student.id)}
+            query = f'chemical_id={own.chemical_id}&size=1&borrower_id={other.borrower_id}'
+            status, page = asyncio.run(request('GET', '/stock/loans', query=query))
+            self.assertEqual(status, 200)
+            self.assertEqual(page['total'], 1)
+            self.assertEqual([item['id'] for item in page['items']], [own.id])
+            status, history = asyncio.run(request('GET', '/stock/loans', query='active_only=false'))
+            self.assertEqual(status, 200)
+            self.assertIn(own.id, [item['id'] for item in history['items']])
+            self.assertTrue(all(item['borrower_id'] == student.id for item in history['items']))
+            with patch('app.services.face_service.is_verified', return_value=True):
+                status, error = asyncio.run(request('POST', '/stock/return', {'loan_id': other.id, 'weight_after': 600}))
+                self.assertEqual(status, 404)
+                self.assertEqual(error['detail'], '领用记录不存在')
+        for user in (user for user in self.users if user.role != UserRole.STUDENT):
+            app.dependency_overrides[get_current_user] = lambda: user
+            status, active = asyncio.run(request('GET', '/stock/loans'))
+            self.assertEqual(status, 200)
+            self.assertEqual(active['total'], 2)
+            self.assertEqual({item['id'] for item in active['items']}, {first.id, second.id})
+
         app.dependency_overrides.pop(get_current_user)
         app.dependency_overrides.pop(get_current_claims)
         status, _ = asyncio.run(request('GET', '/stock/loans'))

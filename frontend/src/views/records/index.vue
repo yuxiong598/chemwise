@@ -69,7 +69,7 @@
     <el-card shadow="never">
       <template #header>
         <div class="card-header">
-          <span>出入库记录</span>
+          <span>出入库流水</span>
           <div>
             <el-button :disabled="!selectedRows.length || exporting || loading" @click="clearSelection">清空选择</el-button>
             <el-button type="primary" :icon="Download" :disabled="!selectedRows.length || loading" :loading="exporting" @click="handleExport(true)">
@@ -88,7 +88,7 @@
         border
         stripe
         size="small"
-        empty-text="暂无出入库记录"
+        empty-text="暂无出入库流水"
         @selection-change="selectedRows = $event"
       >
         <el-table-column type="selection" width="48" fixed="left" :reserve-selection="true" />

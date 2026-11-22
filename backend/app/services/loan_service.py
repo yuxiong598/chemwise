@@ -11,7 +11,7 @@ from app.models.chemical import Chemical
 from app.models.chemical_bottle import BottleStatus, ChemicalBottle
 from app.models.chemical_loan import ChemicalLoan
 from app.models.stock_record import StockRecord, StockRecordType
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.loan import BorrowRequest, LoanOut, LoanPage, ReturnRequest
 
 
@@ -49,12 +49,15 @@ def get_loan(db: Session, loan_id: int) -> LoanOut:
     return _out(row)
 
 
-def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=True) -> LoanPage:
+def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=True,
+               borrower_id: int | None = None) -> LoanPage:
     conditions = []
     if active_only:
         conditions.append(ChemicalLoan.active_bottle_id.is_not(None))
     if chemical_id is not None:
         conditions.append(ChemicalLoan.chemical_id == chemical_id)
+    if borrower_id is not None:
+        conditions.append(ChemicalLoan.borrower_id == borrower_id)
     total = db.scalar(select(func.count()).select_from(ChemicalLoan).where(*conditions)) or 0
     rows = db.execute(_query().where(*conditions).order_by(ChemicalLoan.borrowed_at, ChemicalLoan.id)
                       .offset((page - 1) * size).limit(size)).all()
@@ -111,7 +114,7 @@ def borrow(db: Session, body: BorrowRequest, operator: User) -> LoanOut:
 def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
     try:
         loan = db.get(ChemicalLoan, body.loan_id)
-        if loan is None:
+        if loan is None or (operator.role == UserRole.STUDENT and loan.borrower_id != operator.id):
             raise HTTPException(404, "领用记录不存在")
         chemical, bottle = _lock_bottle(db, loan.chemical_id, loan.bottle_id)
         loan = db.scalar(select(ChemicalLoan).where(ChemicalLoan.id == body.loan_id)

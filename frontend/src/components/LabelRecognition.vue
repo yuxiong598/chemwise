@@ -24,7 +24,7 @@
         <p class="tip">请对准瓶身标签，确保名称清晰。拍照后先预览，再点击“识别此图片”。</p>
       </div>
     </template>
-    <p v-if="!manualMode" class="tip">支持 JPEG、PNG、WebP，最大 4 MB。图片提交后会通过后端发送至识别服务。</p>
+    <p v-if="!manualMode" class="tip">支持 JPEG、PNG、WebP，最大 4 MB。</p>
     <el-image v-if="previewUrl" :src="previewUrl" fit="contain" class="preview" :preview-src-list="[previewUrl]" />
     <el-alert v-if="job && ['queued', 'processing'].includes(job.status)" type="info" :closable="false" show-icon
       :title="job.status === 'queued' ? `正在排队，当前等待位置：${job.queue_position || 1}` : '正在识别标签，请稍候…'" />

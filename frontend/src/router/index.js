@@ -58,7 +58,7 @@ const routes = [
         path: 'records',
         name: 'Records',
         component: () => import('@/views/records/index.vue'),
-        meta: { title: '出入库管理', icon: 'Tickets' }
+        meta: { title: '出入库流水', icon: 'Tickets' }
       },
       {
         // 系统管理：仅管理员可见，子页面负责基础数据维护
