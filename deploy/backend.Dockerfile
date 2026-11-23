@@ -8,7 +8,8 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
 COPY backend/face_models/README.md backend/face_models/SFACE_LICENSE backend/face_models/YUNET_LICENSE ./face_models/
-RUN python -m app.utils.download_face_models
+RUN test -s /app/app/data/hazard_catalog.json \
+    && python -m app.utils.download_face_models
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/uploads/ocr /app/data \
     && chown -R appuser:appuser /app

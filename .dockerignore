@@ -9,6 +9,7 @@
 **/.env.*
 **/uploads
 **/data
+!backend/app/data/hazard_catalog.json
 **/*.onnx
 **/*.part
 docs
