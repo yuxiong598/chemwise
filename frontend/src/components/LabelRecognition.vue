@@ -158,6 +158,11 @@ function message(exc) { return typeof exc?.response?.data?.detail === 'string' ?
 function current(version) { return alive && version === epoch }
 function stopPolling() { clearTimeout(timer) }
 function setPreview(url) { if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value); previewUrl.value = url }
+function clearImage() {
+  requestId = null; imageData.value = ''; setPreview('')
+  if (fileInput.value) fileInput.value.value = ''
+  deleteDraftImage(storageKey).catch(() => {})
+}
 function closeCamera() {
   cameraRequest++
   stopStream(cameraStream); cameraStream = null
@@ -223,6 +228,7 @@ async function poll() {
     job.value = data
     if (['queued', 'processing'].includes(data.status)) timer = setTimeout(poll, 1200)
     else if (['pending', 'failed'].includes(data.status)) loadReview()
+    else if (data.status === 'discarded') clearImage()
   } catch (exc) { if (current(version)) { error.value = message(exc); pollPaused.value = true } }
 }
 async function prepareImage(file) {
@@ -316,8 +322,7 @@ async function startRecognition() {
 function useManual() {
   if (confirming.value) return
   resetWork(); manualMode.value = true; correcting.value = true
-  imageData.value = ''; requestId = null; setPreview('')
-  if (fileInput.value) fileInput.value.value = ''
+  clearImage()
   Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
   chemicalId.value = null; matchMode.value = 'existing'; emit('clear')
   hazardCategoryIds.value = []
@@ -326,7 +331,7 @@ function useManual() {
 }
 function returnToRecognition() {
   if (confirming.value) return
-  resetWork(); manualMode.value = false; imageData.value = ''; requestId = null; setPreview(''); emit('clear')
+  resetWork(); manualMode.value = false; clearImage(); emit('clear')
   initializeRecognition(false)
 }
 async function confirmInformation() {
@@ -354,6 +359,9 @@ async function confirmInformation() {
         category_name: categories.value.find((item) => item.id === categoryId.value)?.name,
         hazard_categories: hazardCategories.value.filter(item => hazardCategoryIds.value.includes(item.id)),
         new_chemical: newChemical }
+      // 新品种仍随入库提交，标签核对完成后可释放 OCR 原图。
+      cancelInBackground(job.value)
+      job.value = null; pendingUpload = null
       manualConfirmed.value = true
     } else if (manualMode.value) {
       manualConfirmed.value = true
@@ -367,22 +375,21 @@ async function confirmInformation() {
       })
       job.value = data; chemical = data.confirmed_result.chemical
     }
+    clearImage()
     emit('picked', chemical); ElMessage.success('信息已确认，尚未修改库存')
   } catch (exc) { error.value = message(exc) }
   finally { confirming.value = false }
 }
 function clearLocal() {
   epoch++; candidateRequest++; stopPolling(); closeCamera()
-  job.value = null; imageData.value = ''; requestId = null; setPreview('')
+  job.value = null; clearImage()
   manualMode.value = false; manualConfirmed.value = false; correcting.value = false
   initializing.value = false; submitting.value = false; candidateLoading.value = false
   pollPaused.value = false; error.value = ''; candidates.value = []; chemicalId.value = null; candidateError.value = ''; candidateTotal.value = 0
   categoryId.value = null; minStock.value = 0; matchMode.value = 'existing'
   hazardCategoryIds.value = []
   Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
-  if (fileInput.value) fileInput.value.value = ''
   sessionStorage.removeItem(storageKey)
-  deleteDraftImage(storageKey).catch(() => {})
 }
 async function cancel() {
   // Invalidate polling immediately; wait for an in-flight upload so its server task is discarded too.
@@ -432,7 +439,7 @@ async function initializeRecognition(restore = true) {
       chemicalId.value = saved.chemicalId; categoryId.value = saved.categoryId
       hazardCategoryIds.value = saved.hazardCategoryIds || []
       minStock.value = saved.minStock || 0; requestId = saved.requestId
-      if (saved.hasImage) {
+      if (saved.hasImage && !['confirmed', 'discarded'].includes(job.value?.status)) {
         const dataUrl = await loadDraftImage(storageKey)
         if (!current(version)) return
         if (dataUrl) { setPreview(dataUrl); imageData.value = dataUrl.split(',')[1] }
@@ -442,6 +449,12 @@ async function initializeRecognition(restore = true) {
         if (job.value && ['pending', 'failed'].includes(job.value.status)) loadReview()
         if (!current(version)) return
       }
+      if (['pending', 'failed'].includes(job.value?.status) && !manualConfirmed.value) {
+        const latest = await getOcr(job.value.id)
+        if (!current(version)) return
+        if (latest.status === 'discarded') job.value = latest
+      }
+      if (['confirmed', 'discarded'].includes(job.value?.status)) clearImage()
       if (job.value && !['confirmed', 'discarded'].includes(job.value.status) && !manualConfirmed.value) {
         if (['queued', 'processing'].includes(job.value.status)) poll()
         // Preserve manual corrections when refreshing an already completed OCR job.

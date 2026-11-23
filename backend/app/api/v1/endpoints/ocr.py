@@ -1,8 +1,7 @@
 """标签识别：短请求提交、任务轮询和人工确认，路由保持同步。"""
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,7 +12,7 @@ from app.models.user import User
 from app.models.ocr_record import OcrRecord
 from app.schemas.ocr import OcrSubmit, OcrConfirm, OcrOut
 from app.services import hazard_catalog, ocr_service
-from app.services.ocr_queue import ocr_queue
+from app.services.ocr_queue import FINISHED_STATUSES, IMAGE_MEDIA_TYPES, ocr_queue
 
 router = APIRouter()
 
@@ -57,7 +56,14 @@ def read(record_id: int, db: Session = Depends(get_db), actor: User = Depends(ge
 @router.get("/{record_id}/image", summary="查看原始标签（需登录且有记录权限）")
 def image(record_id: int, db: Session = Depends(get_db), actor: User = Depends(get_current_user)):
     record = ocr_service.get_record(db, record_id, actor)
-    return FileResponse(ocr_queue.upload_dir / record.image_path, headers={"Cache-Control": "no-store"})
+    path = ocr_queue.photo_path(record.image_path)
+    if path is None or record.status in FINISHED_STATUSES:
+        raise HTTPException(404, "标签图片已清理或不可用")
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        raise HTTPException(404, "标签图片已清理或不可用") from None
+    return Response(content, media_type=IMAGE_MEDIA_TYPES[path.suffix], headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{record_id}/confirm", response_model=OcrOut, summary="人工核对并匹配或新建品种")

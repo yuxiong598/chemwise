@@ -47,6 +47,7 @@ function recognition(saved = null) {
     '@/api/hazardCategory': { getHazardCategories: async () => [{ id: 1, name: '易燃' }, { id: 2, name: '有毒' }] },
     '@/api/ocr': {
       ...apis,
+      getOcr: (...args) => apis.getOcr(...args),
       confirmOcr: (...args) => apis.confirmOcr(...args),
       matchHazardCatalog: (...args) => apis.matchHazardCatalog(...args)
     },
@@ -240,6 +241,32 @@ test('new variety confirmation stays a local draft until final stock submission'
   await fixture.exposed.cancel()
   assert.equal(fixture.state.imageData.value, '')
   assert.equal(fixture.state.manualConfirmed.value, false)
+  fixture.dispose()
+})
+
+test('confirming a new variety draft releases its uploaded label photo', async () => {
+  const fixture = recognition()
+  await fixture.mount()
+  fixture.state.job.value = { id: 9, status: 'pending' }
+  fixture.state.imageData.value = 'ABC'
+  fixture.state.matchMode.value = 'new'
+  fixture.state.review.chinese_name = '新试剂'
+  fixture.state.categoryId.value = 1
+  await fixture.state.confirmInformation()
+  assert.deepEqual(fixture.discarded, [9])
+  assert.equal(fixture.state.imageData.value, '')
+  assert.equal(fixture.props.initialChemical.id, 'draft')
+  assert.equal(fixture.exposed.canProceed(), true)
+  fixture.dispose()
+})
+
+test('an expired OCR draft clears its local photo and lets the user take a new one', async () => {
+  const fixture = recognition({ job: { id: 9, status: 'pending' }, hasImage: true, requestId: 'old-request' })
+  fixture.apis.getOcr = async () => ({ id: 9, status: 'discarded', error_msg: '标签图片已过期' })
+  await fixture.mount()
+  assert.equal(fixture.state.job.value.status, 'discarded')
+  assert.equal(fixture.state.imageData.value, '')
+  assert.equal(fixture.state.showReview.value, false)
   fixture.dispose()
 })
 

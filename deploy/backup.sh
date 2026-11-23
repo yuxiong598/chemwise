@@ -6,6 +6,6 @@ backup_dir="deploy/backups/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup_dir"
 docker compose --env-file deploy/.env exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump -u"$MYSQL_USER" --single-transaction --no-tablespaces "$MYSQL_DATABASE"' > "$backup_dir/database.sql"
 container_id=$(docker compose --env-file deploy/.env ps -q backend)
-docker cp "$container_id:/app/uploads" "$backup_dir/uploads"
+# 标签识别原图属于临时文件，数据库中保留已确认的信息。
 docker cp "$container_id:/app/data" "$backup_dir/data"
 printf '备份已保存到 %s\n' "$backup_dir"

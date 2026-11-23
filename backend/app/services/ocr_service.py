@@ -15,7 +15,7 @@ from app.models.user import UserRole
 from app.schemas.chemical import ChemicalCreate, ChemicalOut
 from app.schemas.ocr import OcrOut
 from app.services import chemical_service, hazard_catalog
-from app.services.ocr_queue import ocr_queue
+from app.services.ocr_queue import EXPIRED_MESSAGE, ocr_queue
 from app.services.label_provider import valid_cas
 
 
@@ -107,7 +107,9 @@ def discard(db, record_id, actor):
         if record.status == "confirmed":
             raise HTTPException(409, "已确认的识别记录不能放弃")
         record.status = "discarded"
+        filename = record.image_path
         db.commit()
+        ocr_queue.remove_photo(filename)
         return record_out(db, record)
     except Exception:
         db.rollback()
@@ -121,7 +123,10 @@ def confirm(db, record_id, body, actor):
         if record.status == "confirmed":
             if (record.confirmed_result or {}).get("request") != request_data:
                 raise HTTPException(409, "该记录已确认，不能再次修改；请重新发起识别")
+            ocr_queue.remove_photo(record.image_path)
             return record_out(db, record)
+        if record.status == "discarded" and record.error_msg == EXPIRED_MESSAGE:
+            raise HTTPException(409, EXPIRED_MESSAGE)
         if record.status not in ("pending", "failed"):
             raise HTTPException(409, "请等待识别结束，或使用纯人工输入")
         review = body.review
@@ -169,7 +174,9 @@ def confirm(db, record_id, body, actor):
         record.chemical_id = chemical.id
         record.confirmed_result = {"request": request_data, "chemical": ChemicalOut.model_validate(chemical).model_dump(mode="json")}
         record.status, record.confirmed_at = "confirmed", datetime.now()
+        filename = record.image_path
         db.commit()
+        ocr_queue.remove_photo(filename)
         db.refresh(record)
         return record_out(db, record)
     except IntegrityError:
