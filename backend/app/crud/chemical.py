@@ -6,6 +6,19 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.chemical import Chemical
+from app.models.chemical_bottle import BottleStatus, ChemicalBottle
+
+
+def laboratory_stock(laboratory_id: int):
+    return (
+        select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0))
+        .where(
+            ChemicalBottle.chemical_id == Chemical.id, ChemicalBottle.laboratory_id == laboratory_id,
+            ChemicalBottle.is_deleted.is_(False),
+            ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
+        )
+        .correlate(Chemical).scalar_subquery()
+    )
 
 
 def get_chemical(db: Session, chemical_id: int) -> Chemical | None:
@@ -37,7 +50,9 @@ def list_chemicals(
     category_id: int | None = None,
     low_stock: bool | None = None,
     hazard_category_ids: list[int] | None = None,
-) -> tuple[list[Chemical], int]:
+    laboratory_id: int | None = None,
+    inventory_only: bool = False,
+):
     """分页查询，返回 (当前页数据, 总条数)"""
     conditions = [Chemical.is_deleted.is_(False)]
     if keyword:
@@ -55,21 +70,26 @@ def list_chemicals(
         # 多选筛选按“任一命中”，使用 EXISTS，避免多标签导致分页结果重复。
         from app.models.hazard_category import HazardCategory
         conditions.append(Chemical.hazard_categories.any(HazardCategory.id.in_(hazard_category_ids)))
+    stock = Chemical.stock if laboratory_id is None else laboratory_stock(laboratory_id)
+    if laboratory_id is not None and inventory_only:
+        conditions.append(Chemical.bottles.any(
+            (ChemicalBottle.laboratory_id == laboratory_id) & ChemicalBottle.is_deleted.is_(False)
+        ))
     if low_stock is True:
-        conditions.append(Chemical.stock < Chemical.min_stock)
+        conditions.append(stock < Chemical.min_stock)
     elif low_stock is False:
-        conditions.append(Chemical.stock >= Chemical.min_stock)
+        conditions.append(stock >= Chemical.min_stock)
 
     total = db.scalar(select(func.count()).select_from(Chemical).where(*conditions))
     stmt = (
-        select(Chemical)
+        select(Chemical, stock.label("visible_stock"))
         .options(selectinload(Chemical.category))  # 一次性加载分类，避免逐行查询
         .where(*conditions)
         .order_by(Chemical.id.desc())
         .offset((page - 1) * size)
         .limit(size)
     )
-    return list(db.scalars(stmt)), total
+    return db.execute(stmt).all(), total
 
 
 def exists_duplicate(

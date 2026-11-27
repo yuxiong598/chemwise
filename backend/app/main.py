@@ -44,6 +44,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Face-Verification", "X-Stock-Face-Verification"],
 )
 
 # 注册 v1 业务路由，统一前缀 /api/v1

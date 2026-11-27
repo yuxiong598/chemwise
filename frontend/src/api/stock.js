@@ -3,26 +3,31 @@
  */
 import request from '@/utils/request'
 
-export function borrowChemical(data) {
-  return request.post('/stock/borrow', data)
+function stockVerification(verification) {
+  return { headers: { 'X-Stock-Face-Verification': verification } }
 }
 
-export function returnChemical(data) {
-  return request.post('/stock/return', data)
+export function borrowChemical(data, verification) {
+  return request.post('/stock/borrow', data, stockVerification(verification))
 }
 
-export function getChemicalLoans(params) {
-  return request.get('/stock/loans', { params })
+export function returnChemical(data, verification) {
+  return request.post('/stock/return', data, stockVerification(verification))
 }
 
-/** 入库（仅管理员） */
-export function stockIn(data) {
-  return request.post('/stock/in', data)
+export function getChemicalLoans(params, verification) {
+  const path = params?.laboratory_id ? '/stock/laboratory-pending' : '/stock/loans'
+  return request.get(path, { params, ...stockVerification(verification) })
+}
+
+/** 入库（管理员和老师） */
+export function stockIn(data, verification) {
+  return request.post('/stock/in', data, stockVerification(verification))
 }
 
 /** 出库（登录用户，学生可出库） */
-export function stockOut(data) {
-  return request.post('/stock/out', data)
+export function stockOut(data, verification) {
+  return request.post('/stock/out', data, stockVerification(verification))
 }
 
 /** 出入库记录分页查询 */

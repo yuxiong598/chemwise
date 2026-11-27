@@ -160,6 +160,7 @@ import { Download, Refresh, Search } from '@element-plus/icons-vue'
 import { getChemicals } from '@/api/chemical'
 import { exportSelectedStockRecords, exportStockRecords, getStockRecords } from '@/api/stock'
 import { downloadBlob } from '@/utils/download'
+import { useUserStore } from '@/store/user'
 import { formatDateTime, formatWeight } from '@/utils/format'
 
 const loading = ref(false)
@@ -172,8 +173,10 @@ const chemicals = ref([])
 const dateRange = ref([])
 const tableRef = ref()
 const selectedRows = ref([])
+const userStore = useUserStore()
 let listRequest = 0
 let lastFilterKey = null
+let appliedFilters = {}
 
 function clearSelection() {
   tableRef.value?.clearSelection()
@@ -219,6 +222,7 @@ async function fetchList() {
     if (requestId !== listRequest) return
     list.value = data.items || []
     total.value = data.total || 0
+    appliedFilters = params
   } catch {
     // request.js 已提示
   } finally {
@@ -259,15 +263,17 @@ async function handleExport(selectedOnly) {
     ElMessage.warning('请选择 1–1000 条日志后导出')
     return
   }
-  const params = buildParams()
+  const params = appliedFilters
+  const laboratory = userStore.activeLaboratory
   if (!selectedOnly) {
     try {
-      await ElMessageBox.confirm('将导出当前筛选条件下的全部日志，包含其他分页。是否继续？', '导出范围确认', {
+      const scope = laboratory ? `「${laboratory.name}」` : '当前范围'
+      await ElMessageBox.confirm(`将导出${scope}已应用筛选条件下的全部日志，包含其他分页。是否继续？`, '导出范围确认', {
         confirmButtonText: '导出全部筛选结果', cancelButtonText: '取消', type: 'warning'
       })
     } catch { return }
   }
-  if (exporting.value) return
+  if (exporting.value || loading.value || params !== appliedFilters || laboratory?.id !== userStore.activeLaboratory?.id) return
   exporting.value = true
   try {
     const response = selectedOnly

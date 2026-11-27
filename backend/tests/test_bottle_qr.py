@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI
 
-from app.api.deps import get_current_user
+from app.api.deps import authenticated_session
 from app.api.v1.endpoints.bottles import router
 
 
@@ -57,11 +57,11 @@ class BottleQrTests(unittest.IsolatedAsyncioTestCase):
         image = qr_image(code)
         status, _ = await self.post_photo(image)
         self.assertEqual(status, 401)
-        self.app.dependency_overrides[get_current_user] = lambda: object()
+        self.app.dependency_overrides[authenticated_session] = lambda: 1
         self.assertEqual(await self.post_photo(image), (200, {'bottle_no': code}))
 
     async def test_rejects_missing_wrong_format_and_multiple_codes(self):
-        self.app.dependency_overrides[get_current_user] = lambda: object()
+        self.app.dependency_overrides[authenticated_session] = lambda: 1
         first = qr_image('0123456789abcdef01234567')
         second = qr_image('abcdef0123456789abcdef01')
         for image, message in (

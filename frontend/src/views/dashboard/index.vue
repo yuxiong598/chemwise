@@ -3,21 +3,22 @@
     <el-card shadow="never">
       <template #header>快捷操作</template>
       <div class="quick-actions">
-        <el-button v-if="userStore.isAdmin" type="primary" :icon="Download" @click="router.push('/inbound')">化学品入库</el-button>
+        <el-button v-if="userStore.canManageMembers" type="primary" :icon="Download" @click="router.push('/inbound')">化学品入库</el-button>
         <el-button type="primary" :icon="Upload" @click="router.push('/borrow')">化学品领用</el-button>
         <el-button type="success" :icon="RefreshLeft" @click="router.push('/return')">化学品归还</el-button>
         <el-button :icon="DataBoard" @click="router.push('/ledger')">查看台账</el-button>
       </div>
-      <p v-if="!userStore.faceVerified" class="identity-hint">
-        {{ userStore.userInfo?.face_registered
-          ? '办理业务时，请在操作页完成人脸验证。'
-          : userStore.isAdmin ? '当前账号尚未录入人脸。' : '办理业务前需录入人脸，请联系管理员。' }}
-        <RouterLink v-if="userStore.isAdmin && !userStore.userInfo?.face_registered" to="/system/users">
+      <p v-if="!userStore.isTerminal && !userStore.userInfo?.face_registered" class="identity-hint">
+        {{ userStore.isAdmin ? '当前账号尚未录入人脸。' : '办理业务前需录入人脸，请联系管理员。' }}
+        <RouterLink v-if="userStore.isAdmin" to="/system/users">
           前往用户管理
         </RouterLink>
       </p>
     </el-card>
-    <PendingChemicalLoans />
+    <PendingChemicalLoans v-if="userStore.activeLaboratory" :key="userStore.activeLaboratory.id" />
+    <el-empty v-else-if="userStore.laboratories.length > 1" description="请先选择实验室" />
+    <PendingChemicalLoans v-else-if="userStore.isAdmin" />
+    <el-empty v-else description="此账号尚未分配实验室，请联系管理员" />
   </div>
 </template>
 

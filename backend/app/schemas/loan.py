@@ -50,3 +50,21 @@ class LoanPage(BaseModel):
     total: int
     page: int
     size: int
+
+
+class PendingLaboratoryLoan(BaseModel):
+    id: int
+    chemical_id: int
+    chemical_name: str
+    specification: str | None
+    purity: str | None
+    bottle_no: str
+    borrower_name: str
+    borrowed_at: datetime
+
+
+class PendingLaboratoryLoanPage(BaseModel):
+    items: list[PendingLaboratoryLoan]
+    total: int
+    page: int
+    size: int

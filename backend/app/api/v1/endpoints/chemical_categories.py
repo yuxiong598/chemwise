@@ -4,7 +4,7 @@
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import authenticated_session, require_admin
 from app.core.database import get_db
 from app.crud import chemical_category as category_crud
 from app.schemas.chemical_category import CategoryCreate, CategoryOut, CategoryUpdate, CategoryOrder
@@ -24,7 +24,7 @@ def reorder(body: CategoryOrder, db: Session = Depends(get_db)):
     "",
     response_model=list[CategoryOut],
     summary="分类列表（按排序值升序）",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(authenticated_session)],
 )
 def list_categories(db: Session = Depends(get_db)):
     return category_crud.list_categories(db)

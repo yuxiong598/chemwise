@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import authenticated_session, require_admin
 from app.core.database import get_db
 from app.schemas.chemical_category import CategoryCreate, CategoryUpdate, CategoryOut, CategoryOrder
 from app.models.hazard_category import HazardCategory
@@ -15,7 +15,7 @@ def reorder(body: CategoryOrder, db: Session = Depends(get_db)):
     return reorder_categories(db, HazardCategory, body)
 
 
-@router.get('', response_model=list[CategoryOut], dependencies=[Depends(get_current_user)])
+@router.get('', response_model=list[CategoryOut], dependencies=[Depends(authenticated_session)])
 def list_categories(db: Session = Depends(get_db)):
     return hazard_service.list_categories(db)
 

@@ -1,4 +1,4 @@
-"""人脸录入、1:N 登录和当前账号 1:1 验证；凭证绑定本次人脸模板版本。"""
+"""人脸录入和当前账号核验；凭证绑定本次人脸模板版本。"""
 import threading
 import time
 from collections import deque
@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 
 from app.core.config import settings
 from app.core.security import create_access_token
+from app.models.laboratory import LaboratoryMember
 from app.models.user import User, UserRole, UserStatus
 from app.models.user_face import UserFace
 from app.schemas.auth import LoginResponse, SessionResponse
@@ -40,12 +41,13 @@ class FaceRateLimit:
 face_rate_limit = FaceRateLimit()
 
 
-def is_verified(db, user, claims):
+def is_verified(db, user, claims, *, lock=False):
     version = claims.get('face_version')
     if not version or not user.face_registered:
         return False
-    return db.scalar(select(UserFace.id).where(UserFace.user_id == user.id,
-                     UserFace.version == version, UserFace.model_name == 'sface_2021dec').limit(1)) is not None
+    query = select(UserFace.id).where(UserFace.user_id == user.id,
+                     UserFace.version == version, UserFace.model_name == 'sface_2021dec').limit(1)
+    return db.scalar(query.with_for_update() if lock else query) is not None
 
 
 def session_status(db, user, claims):
@@ -62,32 +64,48 @@ def _samples(db, user_id):
     return list(db.scalars(select(UserFace).where(UserFace.user_id == user_id, UserFace.model_name == 'sface_2021dec')))
 
 
-def verify_identity(db, user, encoded, claims):
+def confirm_identity(db, user, encoded) -> str:
     samples = _samples(db, user.id)
     if not user.face_registered or not samples:
         raise HTTPException(409, '当前账号尚未录入人脸，请联系管理员在用户管理中录入')
     feature = face_engine.feature(encoded)
     if max(similarity(feature, row.embedding) for row in samples) < settings.FACE_COSINE_THRESHOLD:
         raise HTTPException(403, '人脸与当前登录账号不一致，请本人重试或切换账号')
+    return samples[0].version
+
+
+def verify_identity(db, user, encoded, claims):
+    version = confirm_identity(db, user, encoded)
     # 首页核验只升级本次凭证，不延长原来的登录期限。
-    return _response(user, samples[0].version, method=claims.get('login_method', 'password'), expires_at=claims['exp'])
+    return _response(user, version, method=claims.get('login_method', 'password'), expires_at=claims['exp'])
 
 
-def login_by_face(db, encoded):
+def identify_user(db, encoded, *, laboratory_id=None) -> tuple[User, str]:
     feature = face_engine.feature(encoded)
-    rows = db.execute(select(UserFace, User).join(User, User.id == UserFace.user_id).where(
-        User.status == UserStatus.ENABLED, User.face_registered.is_(True), UserFace.model_name == 'sface_2021dec')).all()
-    scores, people, versions = {}, {}, {}
-    for sample, user in rows:
-        scores[user.id] = max(scores.get(user.id, -1), similarity(feature, sample.embedding))
-        people[user.id], versions[user.id] = user, sample.version
+    query = select(UserFace, User).join(User, User.id == UserFace.user_id).where(
+        User.status == UserStatus.ENABLED, User.face_registered.is_(True), UserFace.model_name == 'sface_2021dec'
+    )
+    if laboratory_id is None:
+        query = query.where(User.role != UserRole.STUDENT)
+        retry = '请重拍或使用账号密码登录'
+    else:
+        query = query.join(LaboratoryMember, LaboratoryMember.user_id == User.id).where(
+            LaboratoryMember.laboratory_id == laboratory_id,
+            LaboratoryMember.role == UserRole.STUDENT.value, User.role == UserRole.STUDENT,
+        )
+        retry = '请重拍，或联系管理员核对本实验室的学生档案与人脸'
+    scores, matches = {}, {}
+    for sample, user in db.execute(query):
+        score = similarity(feature, sample.embedding)
+        if score > scores.get(user.id, -2):
+            scores[user.id] = score
+            matches[user.id] = (user, sample.version)
     ranked = sorted(scores, key=scores.get, reverse=True)
     if not ranked or scores[ranked[0]] < settings.FACE_COSINE_THRESHOLD:
-        raise HTTPException(403, '未能匹配已启用的账号，请重拍或使用账号密码登录')
+        raise HTTPException(403, f'未能匹配可用的人脸，{retry}')
     if len(ranked) > 1 and scores[ranked[0]] - scores[ranked[1]] < settings.FACE_LOGIN_MARGIN:
-        raise HTTPException(403, '人脸匹配结果不明确，请使用账号密码登录，在办理业务时验证身份')
-    best = ranked[0]
-    return _response(people[best], versions[best], method='face')
+        raise HTTPException(403, f'人脸匹配结果不明确，{retry}')
+    return matches[ranked[0]]
 
 
 def _lock_people(db, actor_id, user_id):

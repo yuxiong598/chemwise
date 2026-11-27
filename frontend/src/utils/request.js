@@ -2,7 +2,7 @@
  * Axios 封装
  * - baseURL 为 /api/v1，开发环境由 Vite 代理转发到后端
  * - 请求拦截：自动携带 Bearer token
- * - 响应拦截：直接返回后端数据；出错时统一弹出提示，401 自动退出到登录页
+ * - 响应拦截：登录失效时返回登录页
  */
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
@@ -21,6 +21,8 @@ service.interceptors.request.use(
     const token = getToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
+      const laboratoryId = useUserStore().activeLaboratory?.id
+      if (laboratoryId) config.headers['X-Laboratory-Id'] = laboratoryId
     }
     return config
   },
@@ -54,20 +56,18 @@ service.interceptors.response.use(
   },
   (error) => {
     if (axios.isCancel(error)) return Promise.reject(error)
-    // 换人登录/注销后，旧请求的失败不能清掉新账号或改变新账号验证状态。
-    const sentAuthorization = error.config?.headers?.Authorization
-    if (sentAuthorization && sentAuthorization !== `Bearer ${getToken()}`) return Promise.reject(error)
+    const config = error.config
     const status = error.response?.status
     const message = getErrorMessage(error)
-
-    // 登录接口本身返回 401 表示用户名或密码错误，只提示，不做跳转
-    const isLoginRequest = ['/auth/login', '/auth/face-login'].includes(error.config?.url)
-
-    if (status === 401 && !isLoginRequest) {
+    const sentAuthorization = config?.headers?.Authorization
+    const current = getToken()
+    if (sentAuthorization && sentAuthorization !== `Bearer ${current}`) return Promise.reject(error)
+    if (status === 401 && !['/auth/login', '/auth/laboratory-login'].includes(config?.url)) {
+      const store = useUserStore()
       if (!isRelogin) {
         isRelogin = true
         ElMessage.error(message || '登录已失效，请重新登录')
-        useUserStore().resetState()
+        store.resetState()
         router
           .replace({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
           .finally(() => {

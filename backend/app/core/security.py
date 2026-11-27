@@ -24,7 +24,7 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
 
 def create_access_token(subject: str | int, expires_minutes: int | None = None, *,
                         face_version: str | None = None, login_method: str = 'password',
-                        expires_at: int | None = None) -> str:
+                        expires_at: int | None = None, laboratory_session: dict | None = None) -> str:
     """
     生成 access token
     :param subject: 一般为用户 id，写入 sub 字段（PyJWT 要求 sub 为字符串）
@@ -39,6 +39,8 @@ def create_access_token(subject: str | int, expires_minutes: int | None = None, 
     }
     if face_version:
         payload['face_version'] = face_version
+    if laboratory_session is not None:
+        payload["laboratory_account"] = laboratory_session
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 

@@ -5,7 +5,8 @@ import { useUserStore } from '@/store/user'
 import { discardOcr, getOcrByRequest } from '@/api/ocr'
 
 export function draftKey(mode) {
-  return `stock_draft_${useUserStore().userInfo?.id}_${mode}`
+  const user = useUserStore()
+  return `stock_draft_${user.userInfo?.id}_${user.activeLaboratory?.id ?? 'default'}_${mode}`
 }
 
 export function readDraft(key) {
@@ -35,15 +36,17 @@ export const saveDraftImage = (key, image) => imageStore('put', key, image)
 export const loadDraftImage = (key) => imageStore('get', key)
 export const deleteDraftImage = (key) => imageStore('delete', key)
 
-export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submitting, finished }) {
-  const key = draftKey(mode)
-  const saved = readDraft(key)
-  if (saved) restore(saved)
+export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submitting, finished, persist = true }) {
+  const key = persist ? draftKey(mode) : null
   let leaving = false
   const canceling = ref(false)
-  watch(snapshot, (value) => {
-    if (!leaving) sessionStorage.setItem(key, JSON.stringify(value))
-  }, { deep: true, flush: 'sync' })
+  if (key) {
+    const saved = readDraft(key)
+    if (saved) restore(saved)
+    watch(snapshot, (value) => {
+      if (!leaving) sessionStorage.setItem(key, JSON.stringify(value))
+    }, { deep: true, flush: 'sync' })
+  }
 
   async function cancel() {
     if (canceling.value || submitting.value || labelRef.value?.isConfirming()) {
@@ -53,7 +56,7 @@ export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submit
     canceling.value = true
     try {
       if (labelRef.value) await labelRef.value.cancel()
-      else {
+      else if (key) {
         const savedRecognition = readDraft(`${key}_recognition`)
         if (savedRecognition) {
           const record = savedRecognition.job || (savedRecognition.requestId ? await getOcrByRequest(savedRecognition.requestId) : null)
@@ -61,9 +64,11 @@ export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submit
         }
       }
       reset()
-      sessionStorage.removeItem(key)
-      sessionStorage.removeItem(`${key}_recognition`)
-      await deleteDraftImage(`${key}_recognition`).catch(() => {})
+      if (key) {
+        sessionStorage.removeItem(key)
+        sessionStorage.removeItem(`${key}_recognition`)
+        await deleteDraftImage(`${key}_recognition`).catch(() => {})
+      }
       return true
     } catch {
       ElMessage.error('取消识别任务失败，请重试，当前操作已保留')
@@ -72,11 +77,15 @@ export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submit
   }
 
   onBeforeRouteLeave(async () => {
+    if (!key && !useUserStore().isLoggedIn) {
+      reset()
+      return true
+    }
     if (canceling.value || submitting.value || labelRef.value?.isConfirming()) {
       ElMessage.warning('正在提交，请等待操作结果后再离开')
       return false
     }
-    const savedRecognition = readDraft(`${key}_recognition`)
+    const savedRecognition = key ? readDraft(`${key}_recognition`) : null
     const recognition = labelRef.value ? labelRef.value.hasWork() : !!(savedRecognition?.job || savedRecognition?.hasImage || savedRecognition?.manualMode)
     if (!finished() && (recognition || snapshot().form.chemical_id || snapshot().currentStep > 0)) {
       try {

@@ -5,22 +5,22 @@
     <video v-if="active" ref="videoRef" autoplay playsinline muted class="video" />
     <div class="actions">
       <el-button v-if="!active" type="primary" :loading="starting" @click="start">开启摄像头</el-button>
-      <el-button v-if="active" type="primary" :loading="busy" :disabled="starting" @click="capture">{{ mode === 'enroll' ? '采集人脸' : (mode === 'login' ? '拍摄并登录' : '拍摄并验证') }}</el-button>
+      <el-button v-if="active" type="primary" :loading="busy" :disabled="starting" @click="capture">{{ captureLabel }}</el-button>
       <el-button v-if="active || starting" @click="close">关闭摄像头</el-button>
     </div>
     <el-alert v-if="error" type="warning" :title="error" :closable="false" />
-    <p v-if="mode !== 'login'" class="tip">当前版本不含活体检测，需本人到场操作；摄像头请通过 localhost 或 HTTPS 使用。</p>
   </div>
 </template>
 
 <script setup>
-import { nextTick, onUnmounted, ref, watch } from 'vue'
-import { enrollFace, faceLogin, verifyFace } from '@/api/face'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { enrollFace, verifyFace } from '@/api/face'
 import { getToken } from '@/utils/auth'
 import { captureFrame, stopStream } from '@/utils/labelCapture'
 
-const props = defineProps({ mode: { type: String, default: 'verify' }, userId: Number, userLabel: String })
+const props = defineProps({ mode: { type: String, default: 'verify' }, userId: Number, userLabel: String, submitImage: Function })
 const emit = defineEmits(['success'])
+const captureLabel = computed(() => ({ enroll: '采集人脸', login: '拍摄并登录' })[props.mode] || '拍摄并验证')
 const videoRef = ref(), active = ref(false), starting = ref(false), busy = ref(false), photos = ref([]), error = ref('')
 let stream, epoch = 0, alive = true
 function close() {
@@ -66,7 +66,7 @@ async function capture() {
       photos.value.push(encoded)
       if (photos.value.length < 3) return
       result = await enrollFace(props.userId, [...photos.value])
-    } else result = props.mode === 'login' ? await faceLogin(encoded) : await verifyFace(encoded)
+    } else result = await (props.submitImage || verifyFace)(encoded)
     if (!alive || version !== epoch || token !== getToken()) return
     close(); emit('success', result)
   } catch (exc) {
@@ -80,5 +80,4 @@ onUnmounted(() => { alive = false; close() })
 <style scoped>
 .video { width: 100%; max-width: 640px; max-height: 360px; background: #111; transform: scaleX(-1); border-radius: 6px; }
 .actions { display: flex; gap: 12px; margin: 12px 0; }
-.tip { color: #909399; font-size: 12px; }
 </style>

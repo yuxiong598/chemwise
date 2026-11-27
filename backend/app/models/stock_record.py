@@ -30,6 +30,8 @@ class StockRecordType(str, enum.Enum):
 class StockRecord(Base):
     __tablename__ = "stock_record"
 
+    laboratory_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory.id"), index=True)
+
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, comment="主键")
     # chemical_id 是冗余字段：便于按品种统计，且与 bottle_id 同属一个品种
     chemical_id: Mapped[int] = mapped_column(

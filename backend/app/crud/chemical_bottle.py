@@ -34,6 +34,7 @@ def list_bottles(
     db: Session,
     chemical_id: int,
     status: BottleStatus | None = None,
+    laboratory_id: int | None = None,
 ) -> list[ChemicalBottle]:
     """查询某个化学品下的瓶，可按状态筛选"""
     stmt = (
@@ -43,5 +44,7 @@ def list_bottles(
     )
     if status is not None:
         stmt = stmt.where(ChemicalBottle.status == status)
+    if laboratory_id is not None:
+        stmt = stmt.where(ChemicalBottle.laboratory_id == laboratory_id)
     stmt = stmt.order_by(ChemicalBottle.status, ChemicalBottle.bottle_no)
     return list(db.scalars(stmt))

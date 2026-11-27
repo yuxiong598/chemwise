@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import * as Vue from 'vue'
+import axios from 'axios'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 
 function loadComponent(name, deps, props = {}) {
@@ -21,11 +22,11 @@ function loadComponent(name, deps, props = {}) {
   return { state, dispose: () => unmounted.forEach(fn => fn()), mount: async () => { for (const fn of mounted) await fn() } }
 }
 
-function workflow(mode, saved = null, userInfo = null) {
+function workflow(mode, saved = null, userInfo = null, isTerminal = false) {
   const chemical = { id: 1, chinese_name: '试剂' }
   const bottle = { id: 10, bottle_no: 'B10', chemical_id: 1, tare_weight: 100, current_weight: 600, status: 'in_stock' }
   const loan = { id: 20, chemical_id: 1, bottle_id: 10, bottle_no: 'B10', borrower_name: '学生甲', weight_before: 600, tare_weight: 100 }
-  const calls = [], warnings = []
+  const calls = [], loanChecks = [], warnings = []
   let draftOptions, serial = 0, onBorrow = async body => ({ ...loan, weight_before: body.weight_before, status: 'borrowed' })
   const route = { query: {} }
   const f = loadComponent('ChemicalLoanWorkflow', {
@@ -34,22 +35,43 @@ function workflow(mode, saved = null, userInfo = null) {
     '@/components/StockIdentityGate.vue': {}, '@/components/LabelRecognition.vue': {}, '@/components/BalanceReader.vue': {},
     '@/utils/stockDraft': { useStockDraft: options => {
       draftOptions = options
-      if (saved) options.restore(saved)
-      return { cancel: async () => options.reset(), canceling: Vue.ref(false) }
+      if (saved && options.persist) options.restore(saved)
+      return { cancel: async () => { options.reset(); return true }, canceling: Vue.ref(false) }
     } },
     '@/utils/labelCapture': { newRequestId: () => `request-${++serial}` },
     '@/api/chemical': { getChemical: async () => chemical },
     '@/api/bottle': { getBottle: async () => bottle, getChemicalBottles: async () => [bottle] },
     '@/api/stock': {
-      getChemicalLoans: async () => ({ items: [loan], total: 1 }),
+      getChemicalLoans: async (_, verification) => {
+        loanChecks.push(verification)
+        return { items: [loan], total: 1 }
+      },
       borrowChemical: async body => { calls.push(['borrow', body]); return onBorrow(body) },
       returnChemical: async body => { calls.push(['return', body]); return { ...loan, quantity: 600 - body.weight_after, status: 'returned', is_empty: body.is_empty } }
     },
-    '@/store/user': { useUserStore: () => ({ userInfo, isStudent: userInfo?.role === 'student', logout() {} }) },
+    '@/store/user': { useUserStore: () => ({ userInfo, isTerminal, isStudent: isTerminal || userInfo?.role === 'student', logout() {} }) },
     '@/utils/format': { formatDateTime: value => value, formatWeight: value => value }
   }, { mode })
-  return { ...f, calls, warnings, chemical, bottle, loan, route, options: () => draftOptions, borrowApi: fn => { onBorrow = fn } }
+  return { ...f, calls, loanChecks, warnings, chemical, bottle, loan, route, options: () => draftOptions, borrowApi: fn => { onBorrow = fn } }
 }
+
+test('an inventory operation requires its own face verification even in a verified login', () => {
+  const props = Vue.reactive({ operation: 'borrow', verification: null, completed: false })
+  const component = loadComponent('StockIdentityGate', {
+    'element-plus': { ElMessage: { success() {} } },
+    '@/api/face': { verifyStockFace: async () => ({ verification: 'proof' }) },
+    '@/store/user': { useUserStore: () => ({ faceVerified: true }) },
+    '@/components/FaceCapture.vue': {}
+  }, props)
+  assert.ok(!component.state.verified.value)
+  props.verification = 'proof'
+  assert.ok(component.state.verified.value)
+  props.verification = null
+  props.completed = true
+  assert.ok(component.state.verified.value)
+  props.completed = false
+  assert.ok(!component.state.verified.value)
+})
 
 test('borrow finishes after the first weighing; return later resumes from the server loan', async () => {
   const borrow = workflow('borrow')
@@ -57,8 +79,10 @@ test('borrow finishes after the first weighing; return later resumes from the se
   await borrow.state.nextStep(); assert.equal(borrow.state.currentStep.value, 1)
   await borrow.state.nextStep(); assert.equal(borrow.state.currentStep.value, 2)
   borrow.state.form.weight = 600
+  borrow.state.operationVerification.value = 'verified'
   await borrow.state.submit()
   assert.equal(borrow.state.currentStep.value, 3)
+  assert.equal(borrow.state.operationVerification.value, null)
   assert.equal(borrow.options().finished(), true)
   assert.equal(borrow.calls[0][0], 'borrow')
   assert.equal('weight_after' in borrow.calls[0][1], false)
@@ -76,6 +100,31 @@ test('borrow finishes after the first weighing; return later resumes from the se
   assert.equal(returned.state.currentStep.value, 3)
   assert.deepEqual(returned.calls[0], ['return', { loan_id: 20, weight_after: 580, is_empty: false, note: null }])
   returned.dispose()
+})
+
+test('a terminal return uses the current face proof and clears all student state for the next operation', async () => {
+  const saved = { form: { chemical_id: 1 }, currentStep: 2, selectedLoan: { id: 20, borrower_id: 2 } }
+  const f = workflow('return', saved, null, true)
+  try {
+    await f.mount()
+    assert.equal(f.options().persist, false)
+    assert.equal(f.state.currentStep.value, 0)
+    assert.deepEqual(f.loanChecks, [])
+    f.state.acceptVerification('student-a-proof', '学生甲')
+    f.state.acceptChemical(f.chemical)
+    await f.state.nextStep()
+    assert.deepEqual(f.loanChecks, ['student-a-proof'])
+    assert.equal(f.state.operatorName.value, '学生甲')
+    await f.state.nextStep()
+    f.state.form.weight = 580
+    await f.state.submit()
+    await f.state.startNextOperation()
+    assert.equal(f.state.operationVerification.value, null)
+    assert.equal(f.state.operatorName.value, '')
+    assert.equal(f.state.selectedLoan.value, null)
+    assert.equal(f.state.result.value, null)
+    assert.equal(f.state.currentStep.value, 0)
+  } finally { f.dispose() }
 })
 
 test('invalid weights and stale scale readings do not submit; unchanged and empty bottles can return', async () => {
@@ -215,4 +264,43 @@ test('dashboard removes returned loans on refresh and ignores older responses', 
     pending[0]({ items: [{ id: 1 }], total: 1 }); await old
     assert.equal(f.state.total.value, 0)
   } finally { f.dispose() }
+})
+
+test('pending list requests only the selected laboratory', async () => {
+  const calls = []
+  const f = loadComponent('PendingChemicalLoans', {
+    'vue-router': { useRouter: () => ({ push() {} }) },
+    '@/api/stock': { getChemicalLoans: async params => {
+      calls.push(params)
+      return { items: [], total: 0 }
+    } },
+    '@/store/user': { useUserStore: () => ({ isStudent: true, activeLaboratory: { id: 7 } }) },
+    '@/utils/format': { formatDateTime: value => value }
+  })
+  try {
+    await f.state.refresh()
+    assert.deepEqual(calls, [{ laboratory_id: 7, page: 1, size: 5 }])
+  } finally { f.dispose() }
+})
+
+test('requests use the currently selected laboratory of the signed-in account', async () => {
+  const attempts = []
+  const store = { activeLaboratory: { id: 3 } }
+  const client = { ...axios, create: options => axios.create({
+    ...options,
+    adapter: async config => {
+      attempts.push([config.headers.get('Authorization'), config.headers.get('X-Laboratory-Id')])
+      return { status: 200, data: { url: config.url }, config }
+    }
+  }) }
+  const source = readFileSync(new URL('../src/utils/request.js', import.meta.url), 'utf8')
+    .replace(/^import .*$/gm, '')
+    .replace('export default service', 'return service')
+  const request = new Function('axios', 'ElMessage', 'getToken', 'useUserStore', 'router', source)(
+    client, { error: message => assert.fail(message) }, () => 'access-token', () => store, {}
+  )
+  await request.get('/stock/records')
+  store.activeLaboratory = { id: 5 }
+  await request.get('/stock/records')
+  assert.deepEqual(attempts, [['Bearer access-token', '3'], ['Bearer access-token', '5']])
 })

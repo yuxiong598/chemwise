@@ -19,9 +19,39 @@ def migrate_bottle_status(bind=engine):
         ))
 
 
+def migrate_stock_laboratories(bind=engine):
+    if bind.dialect.name != "mysql":
+        return
+    inspector = inspect(bind)
+    with bind.begin() as connection:
+        for table in ("chemical_bottle", "chemical_loan", "stock_record"):
+            if any(column["name"] == "laboratory_id" for column in inspector.get_columns(table)):
+                continue
+            connection.execute(text(
+                f"ALTER TABLE {table} ADD COLUMN laboratory_id INTEGER NULL, "
+                f"ADD INDEX ix_{table}_laboratory_id (laboratory_id), "
+                f"ADD CONSTRAINT fk_{table}_laboratory_id FOREIGN KEY (laboratory_id) REFERENCES laboratory (id)"
+            ))
+
+
+def migrate_stock_operation_requests(bind=engine):
+    if bind.dialect.name != "mysql":
+        return
+    table = "stock_operation_verification"
+    if any(column["name"] == "request_key" for column in inspect(bind).get_columns(table)):
+        return
+    with bind.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE stock_operation_verification ADD COLUMN request_key VARCHAR(64) NULL, "
+            "ADD UNIQUE INDEX uq_stock_operation_request_key (request_key)"
+        ))
+
+
 def migrate():
     Base.metadata.create_all(bind=engine)
     migrate_bottle_status()
+    migrate_stock_laboratories()
+    migrate_stock_operation_requests()
 
 
 if __name__ == '__main__':

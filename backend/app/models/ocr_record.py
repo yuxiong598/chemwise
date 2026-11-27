@@ -27,3 +27,10 @@ class OcrRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class TerminalOcrScope(Base):
+    __tablename__ = "terminal_ocr_scope"
+
+    record_id: Mapped[int] = mapped_column(ForeignKey("ocr_record.id", ondelete="CASCADE"), primary_key=True)
+    verification_id: Mapped[str] = mapped_column(String(64), index=True)

@@ -15,12 +15,14 @@ from app.api.v1.endpoints import (
     faces,
     balance_agent,
     hazard_categories,
+    laboratories,
 )
 
 api_router = APIRouter()
 
 api_router.include_router(auth.router, prefix="/auth", tags=["认证"])
 api_router.include_router(users.router, prefix="/users", tags=["用户"])
+api_router.include_router(laboratories.router, prefix="/laboratories", tags=["实验室"])
 api_router.include_router(chemical_categories.router, prefix="/categories", tags=["化学品分类"])
 api_router.include_router(hazard_categories.router, prefix='/hazard-categories', tags=['危险/管控分类'])
 api_router.include_router(chemicals.router, prefix="/chemicals", tags=["化学品"])

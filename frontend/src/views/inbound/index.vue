@@ -4,7 +4,8 @@
       <span>化学品入库</span>
     </template>
 
-    <StockIdentityGate>
+    <StockIdentityGate operation="inbound" :verification="operationVerification" :completed="!!result"
+                       @verified="operationVerification = $event">
       <div :inert="canceling || undefined">
       <el-steps :active="currentStep" finish-status="success" align-center class="steps">
         <el-step v-for="step in steps" :key="step" :title="step" />
@@ -188,6 +189,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StockIdentityGate from '@/components/StockIdentityGate.vue'
 import { useStockDraft } from '@/utils/stockDraft'
+import { newRequestId } from '@/utils/labelCapture'
 import { ElMessage } from 'element-plus'
 import { getChemicals } from '@/api/chemical'
 import { stockIn } from '@/api/stock'
@@ -207,6 +209,7 @@ const currentStep = ref(0)
 const submitting = ref(false)
 const chemicals = ref([])
 const result = ref(null)
+const operationVerification = ref(null)
 const bottleInputRef = ref()
 const labelRef = ref()
 const balanceRef = ref()
@@ -229,6 +232,7 @@ function acceptRecognized(chemical) {
 }
 
 const form = reactive({
+  request_id: newRequestId(),
   chemical_id: null,
   gross_weight: 0,
   tare_weight: null,
@@ -344,19 +348,21 @@ async function submitInbound() {
   submitting.value = true
   try {
     result.value = await stockIn({
+      request_id: form.request_id,
       chemical_id: form.chemical_id === 'draft' ? null : form.chemical_id,
       new_chemical: selectedChemical.value?.new_chemical || null,
       bottle_no: form.bottle_no.trim(),
       gross_weight: form.gross_weight,
       tare_weight: form.tare_weight,
       purpose: form.purpose || null
-    })
+    }, operationVerification.value)
     const savedChemical = selectedChemical.value
     acceptRecognized({ ...savedChemical, id: result.value.record.chemical_id, new_chemical: undefined, stock: result.value.chemical_stock })
     currentStep.value = 4
+    operationVerification.value = null
     ElMessage.success('入库完成')
-  } catch {
-    // request.js 已提示
+  } catch (error) {
+    if (error.response?.headers?.['x-stock-face-verification'] === 'required') operationVerification.value = null
   } finally {
     submitting.value = false
   }
@@ -368,7 +374,9 @@ function continueSame() {
   form.tare_weight = null
   form.bottle_no = ''
   form.purpose = ''
+  form.request_id = newRequestId()
   result.value = null
+  operationVerification.value = null
   currentStep.value = 1
 }
 
@@ -380,7 +388,9 @@ function resetAll() {
   form.tare_weight = null
   form.bottle_no = ''
   form.purpose = ''
+  form.request_id = newRequestId()
   result.value = null
+  operationVerification.value = null
   currentStep.value = 0
 }
 

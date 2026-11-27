@@ -4,6 +4,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -22,6 +23,7 @@ class StockInRequest(BaseModel):
     """入库请求：称带瓶毛重、扫瓶号；库存按带瓶质量记录"""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
+    request_id: UUID | None = None
     chemical_id: int | None = Field(default=None, gt=0, description="化学品 ID")
     new_chemical: ChemicalCreate | None = None
 

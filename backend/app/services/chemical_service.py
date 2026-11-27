@@ -92,18 +92,34 @@ def list_chemicals(
     category_id: int | None,
     low_stock: bool | None,
     hazard_category_ids: list[int] | None = None,
+    laboratory_id: int | None = None,
+    inventory_only: bool = False,
 ) -> ChemicalPage:
     keyword = keyword.strip() if keyword else None
     items, total = chemical_crud.list_chemicals(
         db, page=page, size=size, keyword=keyword, category_id=category_id, low_stock=low_stock,
-        hazard_category_ids=hazard_category_ids
+        hazard_category_ids=hazard_category_ids, laboratory_id=laboratory_id, inventory_only=inventory_only,
     )
     return ChemicalPage(
-        items=[ChemicalOut.model_validate(c) for c in items],
+        items=[chemical_with_stock(chemical, stock) for chemical, stock in items],
         total=total,
         page=page,
         size=size,
     )
+
+
+def chemical_with_stock(chemical, stock) -> ChemicalOut:
+    return ChemicalOut.model_validate(chemical).model_copy(
+        update={"stock": float(stock), "is_low_stock": stock < chemical.min_stock}
+    )
+
+
+def get_chemical_in_scope(db: Session, chemical_id: int, laboratory_id: int | None) -> ChemicalOut:
+    chemical = get_chemical_or_404(db, chemical_id)
+    if laboratory_id is None:
+        return ChemicalOut.model_validate(chemical)
+    stock = db.scalar(select(chemical_crud.laboratory_stock(laboratory_id)).where(Chemical.id == chemical_id))
+    return chemical_with_stock(chemical, stock)
 
 
 def create_chemical(db: Session, body: ChemicalCreate) -> Chemical:

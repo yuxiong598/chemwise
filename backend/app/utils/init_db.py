@@ -3,7 +3,7 @@
 - 启动时由 main.py 自动调用
 - 也可手动执行（在 backend 目录下）：python -m app.utils.init_db
 """
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
@@ -12,13 +12,24 @@ from app.crud import user as user_crud
 from app.models import User, UserRole  # noqa: F401  导入模型，确保 create_all 能发现表
 
 
+def migrate_laboratory_account_status(bind=engine) -> None:
+    table = "laboratory_account"
+    if any(column["name"] == "enabled" for column in inspect(bind).get_columns(table)):
+        return
+    with bind.begin() as connection:
+        connection.execute(text("ALTER TABLE laboratory_account ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT 1"))
+
+
 def create_tables() -> None:
     """根据 ORM 模型建表（只建不存在的表，不会修改已有表结构）"""
     Base.metadata.create_all(bind=engine)
     from app.utils.migrate_bottle_deletion import migrate_bottle_deletion
-    from app.utils.migrate_loans import migrate_bottle_status
+    from app.utils.migrate_loans import migrate_bottle_status, migrate_stock_laboratories, migrate_stock_operation_requests
     migrate_bottle_status()
     migrate_bottle_deletion()
+    migrate_stock_laboratories()
+    migrate_stock_operation_requests()
+    migrate_laboratory_account_status()
 
 
 def create_init_admin() -> None:

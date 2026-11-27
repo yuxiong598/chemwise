@@ -10,7 +10,7 @@ from sqlalchemy import DefaultClause, MetaData, create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.api.deps import get_current_user
+from app.api.deps import authenticated_session, get_current_claims, get_current_user
 from app.api.v1.endpoints.hazard_categories import router as hazard_router
 from app.api.v1.endpoints.chemicals import router as chemical_router
 from app.core.database import Base, get_db
@@ -150,6 +150,7 @@ class HazardCategoryTests(unittest.TestCase):
 
         for user in self.users:
             app.dependency_overrides[get_current_user] = lambda: user
+            app.dependency_overrides[authenticated_session] = lambda: user.id
             status, rows = asyncio.run(request('GET', '/hazard-categories'))
             self.assertEqual(status, 200); self.assertEqual(len(rows), 2)
             if user.role != UserRole.ADMIN:
@@ -163,6 +164,7 @@ class HazardCategoryTests(unittest.TestCase):
                     ('DELETE', bottle_path, None)]:
                     status, _ = asyncio.run(request(method, path, body)); self.assertEqual(status, 403)
         app.dependency_overrides[get_current_user] = lambda: self.users[0]
+        app.dependency_overrides[get_current_claims] = lambda: {"sub": str(self.users[0].id)}
         ids_before = [item.id for item in self.hazards]
         status, ordered = asyncio.run(request('PUT', '/hazard-categories/order', {'ordered_ids': ids_before[::-1], 'previous_ids': ids_before}))
         self.assertEqual(status, 200); self.assertEqual([item['id'] for item in ordered], ids_before[::-1])
@@ -184,6 +186,8 @@ class HazardCategoryTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(bottles, [])
         app.dependency_overrides.pop(get_current_user)
+        app.dependency_overrides.pop(authenticated_session)
+        app.dependency_overrides.pop(get_current_claims)
         status, _ = asyncio.run(request('GET', '/hazard-categories')); self.assertEqual(status, 401)
 
     def test_reorder_both_dictionaries_persists_and_new_categories_append(self):

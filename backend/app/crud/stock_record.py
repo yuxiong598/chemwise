@@ -29,10 +29,13 @@ def _build_query(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    laboratory_id: int | None = None,
 ):
     """按筛选条件构造查询；keyword 会连接化学品与瓶表"""
     stmt = select(StockRecord)
     conditions = []
+    if laboratory_id is not None:
+        conditions.append(StockRecord.laboratory_id == laboratory_id)
 
     if record_type is not None:
         conditions.append(StockRecord.type == record_type)
@@ -97,6 +100,7 @@ def list_records(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    laboratory_id: int | None = None,
 ) -> tuple[list[StockRecord], int]:
     """分页查询，返回 (当前页数据, 总条数)"""
     stmt = _build_query(
@@ -107,6 +111,7 @@ def list_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
+        laboratory_id=laboratory_id,
     )
     total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
 
@@ -130,6 +135,7 @@ def list_all_records(
     end_date: date | None = None,
     keyword: str | None = None,
     record_ids: list[int] | None = None,
+    laboratory_id: int | None = None,
 ) -> list[StockRecord]:
     """导出用：取筛选条件或明确 ID 范围内的记录，不分页。"""
     stmt = _build_query(
@@ -140,6 +146,7 @@ def list_all_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
+        laboratory_id=laboratory_id,
     )
     if record_ids is not None:
         stmt = stmt.where(StockRecord.id.in_(record_ids))

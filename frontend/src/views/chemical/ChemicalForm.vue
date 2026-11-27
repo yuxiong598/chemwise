@@ -56,7 +56,6 @@
         <el-col :span="12">
           <el-form-item label="库存单位">
             <el-input model-value="g" disabled />
-            <div class="form-tip">库存按带瓶质量记（含瓶），皮重仅作参考</div>
           </el-form-item>
         </el-col>
         <el-col :span="12">
@@ -70,7 +69,6 @@
               controls-position="right"
               style="width: 100%"
             />
-            <div class="form-tip">单位 g（带瓶质量），低于此值提示库存不足</div>
           </el-form-item>
         </el-col>
       </el-row>
@@ -217,12 +215,5 @@ function handleClosed() {
 <style scoped>
 .stock-alert {
   margin-bottom: 16px;
-}
-
-.form-tip {
-  margin-top: 4px;
-  color: #909399;
-  font-size: 12px;
-  line-height: 1.4;
 }
 </style>

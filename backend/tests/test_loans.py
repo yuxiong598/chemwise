@@ -17,8 +17,9 @@ from app.models import Chemical, ChemicalBottle, ChemicalCategory, User, UserRol
 from app.schemas.bottle import BottleUpdate
 from app.schemas.loan import BorrowRequest, ReturnRequest
 from app.schemas.stock import StockInRequest, StockOutRequest
-from app.services import loan_service, stock_service, chemical_service
-from app.api.deps import get_current_user, get_current_claims
+from app.services import loan_service, stock_service, chemical_service, stock_operation
+from app.services.laboratory_service import LaboratoryAccess
+from app.api.deps import laboratory_read_access
 from app.api.v1.endpoints.stock import router as stock_router
 from app.core.database import get_db
 
@@ -196,7 +197,7 @@ class LoanTests(unittest.TestCase):
         self.assertNotEqual(first.items[0].id, second.items[0].id)
         self.assertEqual(loan_service.list_loans(self.db, chemical_id=999).total, 0)
 
-    def test_http_endpoints_allow_all_verified_roles_and_require_authentication(self):
+    def test_http_endpoints_apply_resolved_roles_and_require_authentication(self):
         app = FastAPI()
         app.include_router(stock_router, prefix='/stock')
 
@@ -205,10 +206,13 @@ class LoanTests(unittest.TestCase):
 
         app.dependency_overrides[get_db] = database
 
-        async def request(method, path, body=None, query=''):
+        async def request(method, path, body=None, query='', verification=None):
             sent = []
             consumed = False
             payload = json.dumps(body).encode() if body is not None else b''
+            headers = [(b'content-type', b'application/json')]
+            if verification:
+                headers.append((b'x-stock-face-verification', verification.encode()))
             async def receive():
                 nonlocal consumed
                 if consumed:
@@ -219,21 +223,26 @@ class LoanTests(unittest.TestCase):
                 sent.append(message)
             await asyncio.wait_for(app({'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.4'}, 'http_version': '1.1', 'method': method,
                        'scheme': 'http', 'path': path, 'raw_path': path.encode(), 'query_string': query.encode(),
-                       'headers': [(b'content-type', b'application/json')], 'server': ('test', 80), 'client': ('test', 1)}, receive, send), timeout=10)
+                       'headers': headers, 'server': ('test', 80), 'client': ('test', 1)}, receive, send), timeout=10)
             status = next(message['status'] for message in sent if message['type'] == 'http.response.start')
             data = b''.join(message.get('body', b'') for message in sent if message['type'] == 'http.response.body')
             return status, json.loads(data)
 
+        def authorize_stock(user, operation):
+            with patch('app.services.face_service.confirm_identity', return_value='test-face-version'):
+                return stock_operation.issue(self.db, LaboratoryAccess(user, None, user.role), operation, 'photo')
+
         for user in self.users:
-            app.dependency_overrides[get_current_user] = lambda: user
-            app.dependency_overrides[get_current_claims] = lambda: {'sub': str(user.id)}
+            app.dependency_overrides[laboratory_read_access] = lambda: LaboratoryAccess(user, None, user.role)
             with patch('app.services.face_service.is_verified', return_value=True):
                 status, loan = asyncio.run(request('POST', '/stock/borrow', {
-                    'request_id': str(uuid4()), 'bottle_no': 'B0', 'weight_before': 600}))
+                    'request_id': str(uuid4()), 'bottle_no': 'B0', 'weight_before': 600},
+                    verification=authorize_stock(user, 'borrow')))
                 self.assertEqual(status, 201)
                 status, active = asyncio.run(request('GET', '/stock/loans'))
                 self.assertEqual(status, 200); self.assertEqual(active['total'], 1)
-                status, ended = asyncio.run(request('POST', '/stock/return', {'loan_id': loan['id'], 'weight_after': 600}))
+                status, ended = asyncio.run(request('POST', '/stock/return', {'loan_id': loan['id'], 'weight_after': 600},
+                                                   verification=authorize_stock(user, 'return')))
                 self.assertEqual(status, 200); self.assertEqual(ended['status'], 'returned')
         with patch('app.services.face_service.is_verified', return_value=False):
             status, _ = asyncio.run(request('POST', '/stock/borrow', {
@@ -247,8 +256,7 @@ class LoanTests(unittest.TestCase):
         first = self.borrow('B0', first_student)
         second = self.borrow('B1', second_student)
         for student, own, other in [(first_student, first, second), (second_student, second, first)]:
-            app.dependency_overrides[get_current_user] = lambda: student
-            app.dependency_overrides[get_current_claims] = lambda: {'sub': str(student.id)}
+            app.dependency_overrides[laboratory_read_access] = lambda: LaboratoryAccess(student, None, student.role)
             query = f'chemical_id={own.chemical_id}&size=1&borrower_id={other.borrower_id}'
             status, page = asyncio.run(request('GET', '/stock/loans', query=query))
             self.assertEqual(status, 200)
@@ -259,18 +267,18 @@ class LoanTests(unittest.TestCase):
             self.assertIn(own.id, [item['id'] for item in history['items']])
             self.assertTrue(all(item['borrower_id'] == student.id for item in history['items']))
             with patch('app.services.face_service.is_verified', return_value=True):
-                status, error = asyncio.run(request('POST', '/stock/return', {'loan_id': other.id, 'weight_after': 600}))
+                status, error = asyncio.run(request('POST', '/stock/return', {'loan_id': other.id, 'weight_after': 600},
+                                                   verification=authorize_stock(student, 'return')))
                 self.assertEqual(status, 404)
                 self.assertEqual(error['detail'], '领用记录不存在')
         for user in (user for user in self.users if user.role != UserRole.STUDENT):
-            app.dependency_overrides[get_current_user] = lambda: user
+            app.dependency_overrides[laboratory_read_access] = lambda: LaboratoryAccess(user, None, user.role)
             status, active = asyncio.run(request('GET', '/stock/loans'))
             self.assertEqual(status, 200)
             self.assertEqual(active['total'], 2)
             self.assertEqual({item['id'] for item in active['items']}, {first.id, second.id})
 
-        app.dependency_overrides.pop(get_current_user)
-        app.dependency_overrides.pop(get_current_claims)
+        app.dependency_overrides.pop(laboratory_read_access)
         status, _ = asyncio.run(request('GET', '/stock/loans'))
         self.assertEqual(status, 401)
 

@@ -1,7 +1,7 @@
 """
 用户接口
 """
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin
@@ -22,9 +22,11 @@ def read_me(current_user: User = Depends(get_current_user)):
 @router.get("", response_model=UserPage, summary="用户分页列表", dependencies=[Depends(require_admin)])
 def list_users(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
                keyword: str | None = Query(None, max_length=50), role: UserRole | None = None,
-               status: UserStatus | None = None, db: Session = Depends(get_db)):
+               status: UserStatus | None = None, laboratory_id: int | None = Query(None, ge=1),
+               db: Session = Depends(get_db)):
     items, total = user_crud.list_users(db, page=page, size=size,
-                                      keyword=keyword.strip() if keyword else None, role=role, status=status)
+                                      keyword=keyword.strip() if keyword else None, role=role, status=status,
+                                      laboratory_id=laboratory_id)
     return UserPage(items=[UserOut.model_validate(u) for u in items], total=total, page=page, size=size)
 
 
@@ -32,6 +34,11 @@ def list_users(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
              dependencies=[Depends(require_admin)])
 def create_user(body: UserCreate, db: Session = Depends(get_db)):
     return user_service.create_user(db, body)
+
+
+@router.delete("/{user_id}", status_code=204, summary="删除无业务记录的用户")
+def delete_user(user_id: int = Path(ge=1), db: Session = Depends(get_db), actor: User = Depends(require_admin)):
+    user_service.delete_user(db, user_id, actor)
 
 
 @router.put("/{user_id}", response_model=UserOut, summary="修改用户资料")

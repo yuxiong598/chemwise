@@ -4,10 +4,13 @@
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.laboratory import LaboratoryMember
 from app.models.user import User, UserRole
 
 
-def list_users(db: Session, *, page: int, size: int, keyword=None, role=None, status=None):
+def list_users(
+    db: Session, *, page: int, size: int, keyword=None, role=None, status=None, laboratory_id: int | None = None,
+):
     filters = []
     if keyword:
         # 搜索按字面匹配，避免用户输入 % 或 _ 时变成通配符。
@@ -17,6 +20,10 @@ def list_users(db: Session, *, page: int, size: int, keyword=None, role=None, st
         filters.append(User.role == role)
     if status is not None:
         filters.append(User.status == status)
+    if laboratory_id is not None:
+        filters.append(select(LaboratoryMember.user_id).where(
+            LaboratoryMember.user_id == User.id, LaboratoryMember.laboratory_id == laboratory_id,
+        ).exists())
     total = db.scalar(select(func.count()).select_from(User).where(*filters))
     items = list(db.scalars(select(User).where(*filters).order_by(User.id.desc())
                            .offset((page - 1) * size).limit(size)))

@@ -4,7 +4,7 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from app.models.user import UserRole, UserStatus
 
@@ -32,13 +32,21 @@ class PasswordReset(BaseModel):
     @classmethod
     def check_password(cls, value):
         # bcrypt 最多处理 72 字节，不能只限制字符数。
-        if not value.strip() or len(value.encode("utf-8")) > 72:
+        if value is not None and (not value.strip() or len(value.encode("utf-8")) > 72):
             raise ValueError("密码不能为空白，且 UTF-8 编码不能超过 72 字节")
         return value
 
 
 class UserCreate(UserUpdate, PasswordReset):
-    pass
+    password: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
+        default=None, min_length=6, max_length=72,
+    )
+
+    @model_validator(mode="after")
+    def require_login_password(self):
+        if self.role != UserRole.STUDENT and self.password is None:
+            raise ValueError("教师和管理员需要设置登录密码")
+        return self
 
 
 class UserStatusUpdate(BaseModel):

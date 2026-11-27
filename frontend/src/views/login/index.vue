@@ -3,15 +3,14 @@
     <DemoNotice />
     <el-card class="login-card" shadow="always">
       <h2 class="title">化学品智能管理系统</h2>
-      <p class="subtitle">用户登录</p>
-
-      <el-radio-group v-model="loginMode" class="login-modes">
-        <el-radio-button value="password">账号密码登录</el-radio-button>
-        <el-radio-button value="face">刷脸登录</el-radio-button>
+      <el-radio-group v-model="loginMode" class="login-mode" :disabled="loading" aria-label="登录方式">
+        <el-radio-button value="laboratory">实验室登录</el-radio-button>
+        <el-radio-button value="password">管理端登录</el-radio-button>
+        <el-radio-button value="face">管理端刷脸</el-radio-button>
       </el-radio-group>
 
       <el-form
-        v-if="loginMode === 'password'"
+        v-if="loginMode !== 'face'"
         ref="formRef"
         :model="form"
         :rules="rules"
@@ -19,7 +18,7 @@
         @keyup.enter="handleLogin"
       >
         <el-form-item prop="username">
-          <el-input v-model.trim="form.username" placeholder="请输入用户名" :prefix-icon="User" clearable />
+          <el-input v-model.trim="form.username" :placeholder="loginMode === 'laboratory' ? '请输入实验室账号' : '请输入教师或管理员账号'" :prefix-icon="User" autocomplete="username" clearable />
         </el-form-item>
 
         <el-form-item prop="password">
@@ -28,6 +27,7 @@
             type="password"
             placeholder="请输入密码"
             :prefix-icon="Lock"
+            autocomplete="current-password"
             show-password
           />
         </el-form-item>
@@ -38,7 +38,7 @@
           </el-button>
         </el-form-item>
       </el-form>
-      <FaceCapture v-else mode="login" @success="acceptFaceLogin" />
+      <FaceCapture v-else mode="login" :submit-image="faceLogin" @success="acceptFaceLogin" />
     </el-card>
     <SiteFooter />
   </div>
@@ -50,20 +50,21 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
+import { faceLogin } from '@/api/face'
+import FaceCapture from '@/components/FaceCapture.vue'
 import DemoNotice from '@/components/DemoNotice.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
-import FaceCapture from '@/components/FaceCapture.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
 
 const formRef = ref()
 const loading = ref(false)
-const loginMode = ref('password')
+const loginMode = ref('laboratory')
 
 function acceptFaceLogin(result) {
   userStore.acceptSession(result)
-  ElMessage.success('刷脸登录成功，本次身份已验证')
+  ElMessage.success('登录成功')
   router.replace('/dashboard')
 }
 
@@ -86,7 +87,7 @@ async function handleLogin() {
 
   loading.value = true
   try {
-    await userStore.login(form.username, form.password)
+    await userStore.login(form.username, form.password, loginMode.value === 'laboratory')
     ElMessage.success('登录成功')
     // 密码登录后在办理业务时验证身份。
     router.replace('/dashboard')
@@ -134,12 +135,9 @@ async function handleLogin() {
   letter-spacing: 0.02em;
 }
 
-.subtitle {
-  margin: 0 0 28px;
-  text-align: center;
-  color: #7c8797;
-  font-size: 14px;
-}
+.login-mode { display: flex; width: 100%; margin: 12px 0 24px; }
+.login-mode :deep(.el-radio-button) { flex: 1; }
+.login-mode :deep(.el-radio-button__inner) { display: block; }
 
 .login-btn {
   width: 100%;
@@ -147,13 +145,8 @@ async function handleLogin() {
   border-radius: 10px;
   font-size: 16px;
 }
-.login-modes { display: flex; width: 100%; margin-bottom: 28px; }
-.login-modes :deep(.el-radio-button) { flex: 1; }
-.login-modes :deep(.el-radio-button__inner) { display: block; padding: 12px 8px; }
 .login-card :deep(.el-input__wrapper) { min-height: 44px; box-sizing: border-box; border-radius: 10px; }
 .login-card :deep(.el-form-item:last-child) { margin-bottom: 0; }
-.login-card :deep(.face-capture > p) { font-size: 13px; line-height: 1.7; color: #657184; }
-.login-card :deep(.face-capture .actions) { flex-wrap: wrap; }
 
 @media (max-width: 768px) {
   .login-page { background-position: 68% center; }
@@ -161,6 +154,7 @@ async function handleLogin() {
 }
 
 @media (max-width: 480px) {
+  .login-mode :deep(.el-radio-button__inner) { padding-inline: 8px; }
   .login-card :deep(.el-card__body) { padding: 28px 20px; }
   .title { font-size: 22px; }
 }

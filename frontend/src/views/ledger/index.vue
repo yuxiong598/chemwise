@@ -71,13 +71,16 @@
                 show-icon
               >
                 <template #title>
-                  <span>
+                  <span v-if="userStore.activeLaboratory">
+                    当前实验室按瓶汇总 {{ formatWeight(stockCheckMap[row.id].stock_bottles) }}
+                  </span>
+                  <span v-else>
                     库存对账：缓存 {{ formatWeight(stockCheckMap[row.id].stock_cached) }}
                     / 按瓶汇总 {{ formatWeight(stockCheckMap[row.id].stock_bottles) }}
                     / 差异 {{ signedWeight(stockCheckMap[row.id].diff) }}
                   </span>
                   <el-button
-                    v-if="userStore.isAdmin && Math.abs(stockCheckMap[row.id].diff) >= 0.0001"
+                    v-if="!userStore.activeLaboratory && userStore.isAdmin && Math.abs(stockCheckMap[row.id].diff) >= 0.0001"
                     link
                     type="primary"
                     :loading="recalcLoading[row.id]"
@@ -279,6 +282,7 @@ async function fetchList() {
     if (query.category_id) params.category_id = query.category_id
     if (query.hazard_category_ids.length) params.hazard_category_ids = query.hazard_category_ids
     if (query.low_stock) params.low_stock = true
+    if (userStore.activeLaboratory && !props.manage) params.inventory_only = true
 
     const data = await getChemicals(params)
     if (requestId !== listRequest) return
@@ -367,7 +371,7 @@ async function refreshChemical(chemicalId) {
 
 async function removeChemical(chemical) {
   if (!await confirmDelete(
-    `确定删除「${chemical.chinese_name}」吗？删除后该品种及其试剂瓶将从台账移除，历史记录仍保留。`
+    `确定删除「${chemical.chinese_name}」吗？该品种及其试剂瓶将从所有实验室的台账移除，历史记录仍保留。`
   )) return
 
   try {

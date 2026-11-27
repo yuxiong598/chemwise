@@ -15,6 +15,7 @@ class ChemicalLoan(Base):
     request_id: Mapped[str] = mapped_column(String(36), unique=True)
     chemical_id: Mapped[int] = mapped_column(ForeignKey("chemical.id"), index=True)
     bottle_id: Mapped[int] = mapped_column(ForeignKey("chemical_bottle.id"), index=True)
+    laboratory_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory.id"), index=True)
     # 归还时置 NULL。MySQL 的唯一索引允许多个 NULL，历史单不占用瓶子。
     active_bottle_id: Mapped[int | None] = mapped_column(ForeignKey("chemical_bottle.id"), unique=True, nullable=True)
     borrower_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)

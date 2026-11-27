@@ -91,9 +91,10 @@ import { propertyError } from '@/utils/chemicalProperties'
 import { chemicalReviewError } from '@/utils/chemicalIdentity'
 import { getHazardCategories } from '@/api/hazardCategory'
 
-const props = defineProps({ allowCreate: { type: Boolean, default: false }, initialChemical: { type: Object, default: null }, draftMode: { type: String, default: '' } })
-const emit = defineEmits(['picked', 'clear'])
-const storageKey = `${draftKey(props.draftMode || (props.allowCreate ? 'inbound' : 'outbound'))}_recognition`
+const props = defineProps({ allowCreate: { type: Boolean, default: false }, initialChemical: { type: Object, default: null }, draftMode: { type: String, default: '' }, terminalVerification: String })
+const emit = defineEmits(['picked', 'clear', 'verification-expired'])
+const terminalVerification = props.terminalVerification
+const storageKey = terminalVerification ? null : `${draftKey(props.draftMode || (props.allowCreate ? 'inbound' : 'outbound'))}_recognition`
 const enabled = ref(false), initializing = ref(true), submitting = ref(false), confirming = ref(false), candidateLoading = ref(false)
 const manualMode = ref(false), manualConfirmed = ref(false)
 const job = ref(null), error = ref(''), pollPaused = ref(false), correcting = ref(false)
@@ -154,14 +155,21 @@ async function lookupCatalog() {
   }
 }
 
-function message(exc) { return typeof exc?.response?.data?.detail === 'string' ? exc.response.data.detail : '操作失败，请稍后再试或使用人工输入' }
+function verificationExpired(exc) {
+  return !!terminalVerification && (exc?.response?.status === 401
+    || exc?.response?.headers?.['x-stock-face-verification'] === 'required')
+}
+function message(exc) {
+  if (verificationExpired(exc)) emit('verification-expired')
+  return typeof exc?.response?.data?.detail === 'string' ? exc.response.data.detail : '操作失败，请稍后再试或使用人工输入'
+}
 function current(version) { return alive && version === epoch }
 function stopPolling() { clearTimeout(timer) }
 function setPreview(url) { if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value); previewUrl.value = url }
 function clearImage() {
   requestId = null; imageData.value = ''; setPreview('')
   if (fileInput.value) fileInput.value.value = ''
-  deleteDraftImage(storageKey).catch(() => {})
+  if (storageKey) deleteDraftImage(storageKey).catch(() => {})
 }
 function closeCamera() {
   cameraRequest++
@@ -172,7 +180,7 @@ function closeCamera() {
 function cancelInBackground(record) {
   if (!record || ['confirmed', 'discarded'].includes(record.status)) return
   // 人工模式不等待服务器取消；离线时也必须立即显示输入表单。
-  discardOcr(record.id).catch(() => {
+  discardOcr(record.id, terminalVerification).catch(() => {
     if (alive && manualMode.value) error.value = '已进入人工输入。旧识别任务取消未成功，可能仍会完成，但不会覆盖当前输入。'
   })
 }
@@ -181,7 +189,7 @@ function resetWork() {
   epoch++; candidateRequest++; stopPolling(); closeCamera()
   job.value = null; initializing.value = false; submitting.value = false; candidateLoading.value = false; candidateError.value = ''
   manualConfirmed.value = false; pollPaused.value = false; error.value = ''
-  sessionStorage.removeItem(storageKey)
+  if (storageKey) sessionStorage.removeItem(storageKey)
   cancelInBackground(previous)
   return epoch
 }
@@ -210,7 +218,7 @@ async function findCandidates(keyword = review.chinese_name) {
   keyword = keyword.trim().slice(0, 100)
   candidateLoading.value = true; candidateError.value = ''; candidates.value = []; candidateTotal.value = 0
   try {
-    const data = await getChemicals({ page: 1, size: 100, keyword })
+    const data = await getChemicals({ page: 1, size: 100, keyword, ...(terminalVerification ? { inventory_only: true } : {}) })
     // Searching must not clear a selection (the select may issue an empty query after picking).
     if (version === candidateRequest && alive) { candidates.value = data.items; candidateTotal.value = data.total ?? data.items.length }
   } catch (exc) {
@@ -223,7 +231,7 @@ async function poll() {
   if (!job.value || !alive || manualMode.value) return
   const id = job.value.id, version = epoch
   try {
-    const data = await getOcr(id)
+    const data = await getOcr(id, terminalVerification)
     if (!current(version) || job.value?.id !== id) return
     job.value = data
     if (['queued', 'processing'].includes(data.status)) timer = setTimeout(poll, 1200)
@@ -237,7 +245,7 @@ async function prepareImage(file) {
   try {
     const dataUrl = await readImage(file)
     if (!current(version)) return
-    await saveDraftImage(storageKey, dataUrl)
+    if (storageKey) await saveDraftImage(storageKey, dataUrl)
     if (!current(version)) return
     setPreview(URL.createObjectURL(file)); imageData.value = dataUrl.split(',')[1]; requestId = newRequestId()
   } catch (exc) { if (current(version)) error.value = message(exc) }
@@ -312,7 +320,7 @@ async function startRecognition() {
   requestId ||= newRequestId()
   submitting.value = true
   try {
-    pendingUpload = submitOcr({ request_id: requestId, image_base64: imageData.value })
+    pendingUpload = submitOcr({ request_id: requestId, image_base64: imageData.value }, terminalVerification)
     const data = await pendingUpload
     if (!current(version)) { cancelInBackground(data); return }
     job.value = data; emit('clear'); poll()
@@ -372,7 +380,7 @@ async function confirmInformation() {
         chemical_id: matchMode.value === 'existing' ? chemicalId.value : null,
         category_id: matchMode.value === 'new' ? categoryId.value : null,
         min_stock: matchMode.value === 'new' ? minStock.value : 0
-      })
+      }, terminalVerification)
       job.value = data; chemical = data.confirmed_result.chemical
     }
     clearImage()
@@ -389,17 +397,21 @@ function clearLocal() {
   categoryId.value = null; minStock.value = 0; matchMode.value = 'existing'
   hazardCategoryIds.value = []
   Object.assign(review, { chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
-  sessionStorage.removeItem(storageKey)
+  if (storageKey) sessionStorage.removeItem(storageKey)
 }
 async function cancel() {
   // Invalidate polling immediately; wait for an in-flight upload so its server task is discarded too.
   epoch++; stopPolling(); closeCamera()
   let uploaded
   try { uploaded = await pendingUpload } catch { /* no accepted upload */ }
-  if (!uploaded && !job.value && requestId) uploaded = await getOcrByRequest(requestId)
-  const records = new Map([uploaded, job.value].filter(Boolean).map((item) => [item.id, item]))
-  for (const record of records.values()) {
-    if (!['confirmed', 'discarded'].includes(record.status)) await discardOcr(record.id)
+  try {
+    if (!uploaded && !job.value && requestId) uploaded = await getOcrByRequest(requestId, terminalVerification)
+    const records = new Map([uploaded, job.value].filter(Boolean).map((item) => [item.id, item]))
+    for (const record of records.values()) {
+      if (!['confirmed', 'discarded'].includes(record.status)) await discardOcr(record.id, terminalVerification)
+    }
+  } catch (exc) {
+    if (!verificationExpired(exc)) throw exc
   }
   pendingUpload = null
   clearLocal()
@@ -418,11 +430,11 @@ watch(() => ({ job: job.value, manualMode: manualMode.value, manualConfirmed: ma
   matchMode: matchMode.value, chemicalId: chemicalId.value, categoryId: categoryId.value,
   hazardCategoryIds: [...hazardCategoryIds.value],
   minStock: minStock.value, initializing: initializing.value, requestId, uploading: submitting.value, hasImage: !!imageData.value }), (state) => {
-  if (!initializing.value && alive) sessionStorage.setItem(storageKey, JSON.stringify(state))
+  if (storageKey && !initializing.value && alive) sessionStorage.setItem(storageKey, JSON.stringify(state))
 }, { deep: true, flush: 'sync' })
 async function initializeRecognition(restore = true) {
   const version = epoch
-  const saved = restore ? readDraft(storageKey) : null
+  const saved = restore && storageKey ? readDraft(storageKey) : null
   initializing.value = true
   try {
     try {

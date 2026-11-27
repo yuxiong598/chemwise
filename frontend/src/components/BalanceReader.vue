@@ -30,7 +30,7 @@ import { getBalanceSettings } from '@/api/balance'
 import { serialAvailability, serialError } from '@/utils/browserBalance'
 import { balanceSession } from '@/utils/balanceSession'
 
-const props = defineProps({ diagnostics: Boolean, initialManual: Boolean })
+const props = defineProps({ diagnostics: Boolean, initialManual: Boolean, laboratoryId: Number })
 const emit = defineEmits(['weight', 'automatic'])
 const connecting = ref(false), reading = ref(null), error = ref(''), session = shallowRef(null)
 const needsChoice = ref(false)
@@ -70,7 +70,7 @@ async function connect(choose = false) {
     const unavailable = serialAvailability()
     // Permission must be requested in the click handler before any await.
     const portPromise = unavailable ? Promise.reject(Error(unavailable)) : choose ? navigator.serial.requestPort() : balanceSession.preferredPort(navigator.serial)
-    const [portResult, settingsResult] = await Promise.allSettled([portPromise, getBalanceSettings()])
+    const [portResult, settingsResult] = await Promise.allSettled([portPromise, getBalanceSettings(props.laboratoryId)])
     if (!alive || version !== epoch) return
     if (settingsResult.status === 'rejected') throw settingsResult.reason
     const settings = settingsResult.value

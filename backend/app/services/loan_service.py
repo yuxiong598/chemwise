@@ -12,7 +12,8 @@ from app.models.chemical_bottle import BottleStatus, ChemicalBottle
 from app.models.chemical_loan import ChemicalLoan
 from app.models.stock_record import StockRecord, StockRecordType
 from app.models.user import User, UserRole
-from app.schemas.loan import BorrowRequest, LoanOut, LoanPage, ReturnRequest
+from app.schemas.loan import BorrowRequest, LoanOut, LoanPage, PendingLaboratoryLoanPage, ReturnRequest
+from app.services.stock_service import stock_for_write
 
 
 def _query():
@@ -50,7 +51,7 @@ def get_loan(db: Session, loan_id: int) -> LoanOut:
 
 
 def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=True,
-               borrower_id: int | None = None) -> LoanPage:
+               borrower_id: int | None = None, laboratory_id: int | None = None) -> LoanPage:
     conditions = []
     if active_only:
         conditions.append(ChemicalLoan.active_bottle_id.is_not(None))
@@ -58,10 +59,31 @@ def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=Tr
         conditions.append(ChemicalLoan.chemical_id == chemical_id)
     if borrower_id is not None:
         conditions.append(ChemicalLoan.borrower_id == borrower_id)
+    if laboratory_id is not None:
+        conditions.append(ChemicalLoan.laboratory_id == laboratory_id)
     total = db.scalar(select(func.count()).select_from(ChemicalLoan).where(*conditions)) or 0
     rows = db.execute(_query().where(*conditions).order_by(ChemicalLoan.borrowed_at, ChemicalLoan.id)
                       .offset((page - 1) * size).limit(size)).all()
     return LoanPage(items=[_out(row) for row in rows], total=total, page=page, size=size)
+
+
+def list_laboratory_pending(db: Session, laboratory_id: int, page: int, size: int) -> PendingLaboratoryLoanPage:
+    conditions = (ChemicalLoan.laboratory_id == laboratory_id, ChemicalLoan.active_bottle_id.is_not(None))
+    total = db.scalar(select(func.count()).select_from(ChemicalLoan).where(*conditions)) or 0
+    rows = db.execute(
+        select(ChemicalLoan.id, ChemicalLoan.chemical_id, Chemical.chinese_name.label("chemical_name"),
+               Chemical.specification, Chemical.purity, ChemicalBottle.bottle_no,
+               func.coalesce(func.nullif(User.real_name, ""), User.username).label("borrower_name"),
+               ChemicalLoan.borrowed_at)
+        .join(Chemical, Chemical.id == ChemicalLoan.chemical_id)
+        .join(ChemicalBottle, ChemicalBottle.id == ChemicalLoan.bottle_id)
+        .join(User, User.id == ChemicalLoan.borrower_id)
+        .where(*conditions)
+        .order_by(ChemicalLoan.borrowed_at, ChemicalLoan.id)
+        .offset((page - 1) * size)
+        .limit(size)
+    ).mappings().all()
+    return PendingLaboratoryLoanPage(items=rows, total=total, page=page, size=size)
 
 
 def _lock_bottle(db, chemical_id, bottle_id):
@@ -73,10 +95,12 @@ def _lock_bottle(db, chemical_id, bottle_id):
     return chemical, bottle
 
 
-def borrow(db: Session, body: BorrowRequest, operator: User) -> LoanOut:
+def borrow(
+    db: Session, body: BorrowRequest, operator: User, *, laboratory_id: int | None = None, commit: bool = True,
+) -> LoanOut:
     try:
         found = bottle_crud.get_bottle_by_no(db, body.bottle_no)
-        if found is None or found.is_deleted:
+        if found is None or found.is_deleted or (laboratory_id is not None and found.laboratory_id != laboratory_id):
             raise HTTPException(404, "试剂瓶不存在")
         bottle_no = found.bottle_no
         chemical, bottle = _lock_bottle(db, found.chemical_id, found.id)
@@ -95,13 +119,15 @@ def borrow(db: Session, body: BorrowRequest, operator: User) -> LoanOut:
                 raise HTTPException(400, "领用前毛重不能小于皮重")
             loan = ChemicalLoan(request_id=str(body.request_id), chemical_id=chemical.id,
                                 bottle_id=bottle.id, active_bottle_id=bottle.id,
+                                laboratory_id=laboratory_id,
                                 borrower_id=operator.id, weight_before=body.weight_before, purpose=body.purpose)
             db.add(loan)
             bottle.status = BottleStatus.BORROWED
             # 暂不把整瓶记作消耗；瓶重与总库存保留上次结算值。
             db.flush()
             loan_id = loan.id
-        db.commit()
+        if commit:
+            db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "该瓶领用状态已改变，请刷新后重试")
@@ -111,10 +137,14 @@ def borrow(db: Session, body: BorrowRequest, operator: User) -> LoanOut:
     return get_loan(db, loan_id)
 
 
-def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
+def return_loan(
+    db: Session, body: ReturnRequest, operator: User, *,
+    laboratory_id: int | None = None, role: UserRole | None = None, commit: bool = True,
+) -> LoanOut:
     try:
         loan = db.get(ChemicalLoan, body.loan_id)
-        if loan is None or (operator.role == UserRole.STUDENT and loan.borrower_id != operator.id):
+        if (loan is None or (laboratory_id is not None and loan.laboratory_id != laboratory_id)
+                or ((role or operator.role) == UserRole.STUDENT and loan.borrower_id != operator.id)):
             raise HTTPException(404, "领用记录不存在")
         chemical, bottle = _lock_bottle(db, loan.chemical_id, loan.bottle_id)
         loan = db.scalar(select(ChemicalLoan).where(ChemicalLoan.id == body.loan_id)
@@ -137,11 +167,12 @@ def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
             quantity = loan.weight_before - body.weight_after
             loss = bottle.current_weight - loan.weight_before
             residual = body.weight_after if is_empty else Decimal('0')
-            before_stock = chemical.stock
+            before_stock = stock_for_write(db, chemical, laboratory_id)
             after_stock = before_stock - quantity - loss - residual
             if after_stock < 0:
                 raise HTTPException(400, "库存对账异常，请联系管理员按瓶重算库存")
             record = StockRecord(chemical_id=chemical.id, bottle_id=bottle.id, operator_id=loan.borrower_id,
+                                 laboratory_id=laboratory_id,
                                  type=StockRecordType.OUT, quantity=quantity, loss_weight=loss,
                                  residual_weight=residual, weight_before=loan.weight_before, weight_after=body.weight_after,
                                  before_stock=before_stock, after_stock=after_stock, purpose=loan.purpose)
@@ -149,7 +180,7 @@ def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
             db.flush()
             bottle.current_weight = body.weight_after
             bottle.status = BottleStatus.EMPTY if is_empty else BottleStatus.IN_STOCK
-            chemical.stock = after_stock
+            chemical.stock += after_stock - before_stock
             loan.active_bottle_id = None
             loan.weight_after = body.weight_after
             loan.is_empty = is_empty
@@ -157,7 +188,10 @@ def return_loan(db: Session, body: ReturnRequest, operator: User) -> LoanOut:
             loan.returned_at = func.now()
             loan.return_note = body.note
             loan.stock_record_id = record.id
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except Exception:
         db.rollback()
         raise

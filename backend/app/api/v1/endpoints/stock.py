@@ -1,16 +1,17 @@
 """
-出入库须本次登录通过人脸验证，入库仍仅管理员；记录查询与导出登录即可
+出入库须通过人脸验证，记录查询与导出按实验室授权。
 """
 from datetime import date
+from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_face_verified, require_verified_admin
+from app.api.deps import get_current_claims, get_current_user, laboratory_access, laboratory_read_access, scoped_access
 from app.core.database import get_db
 from app.models.stock_record import StockRecordType
-from app.models.user import User, UserRole
+from app.models.user import UserRole
 from app.schemas.stock import (
     StockInRequest,
     StockInResponse,
@@ -19,30 +20,63 @@ from app.schemas.stock import (
     StockRecordPage,
     StockRecordSelection,
 )
-from app.services import stock_service
-from app.services import loan_service
-from app.schemas.loan import BorrowRequest, ReturnRequest, LoanOut, LoanPage
+from app.services import loan_service, stock_operation, stock_service
+from app.schemas.loan import BorrowRequest, ReturnRequest, LoanOut, LoanPage, PendingLaboratoryLoanPage
+from app.services.laboratory_service import LaboratoryAccess, lock_access
 
 router = APIRouter()
+StockVerification = Annotated[str | None, Header(alias="X-Stock-Face-Verification", max_length=64)]
+
+
+@router.get("/laboratory-pending", response_model=PendingLaboratoryLoanPage, summary="查询当前实验室待归还")
+def laboratory_pending(
+    laboratory_id: int = Query(ge=1), page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
+    claims: dict = Depends(get_current_claims), db: Session = Depends(get_db),
+):
+    scoped_access(db, claims, laboratory_id)
+    return loan_service.list_laboratory_pending(db, laboratory_id, page, size)
 
 
 @router.post('/borrow', response_model=LoanOut, status_code=201, summary='化学品领用（所有已验脸用户）')
-def borrow_chemical(body: BorrowRequest, db: Session = Depends(get_db), current_user: User = Depends(require_face_verified)):
-    return loan_service.borrow(db, body, current_user)
+def borrow_chemical(
+    body: BorrowRequest, db: Session = Depends(get_db), access: LaboratoryAccess = Depends(laboratory_read_access),
+    verification: StockVerification = None,
+):
+    if access.terminal_session:
+        access = stock_operation.terminal_student(db, access, "borrow", verification, writing=True)
+    else:
+        access = lock_access(db, access)
+    return stock_operation.execute(db, access, "borrow", verification, body, lambda: loan_service.borrow(
+        db, body, access.user, laboratory_id=access.laboratory_id, commit=False,
+    ))
 
 
 @router.post('/return', response_model=LoanOut, summary='化学品归还（学生归还本人领用单，教师和管理员可代还）')
-def return_chemical(body: ReturnRequest, db: Session = Depends(get_db), current_user: User = Depends(require_face_verified)):
-    return loan_service.return_loan(db, body, current_user)
+def return_chemical(
+    body: ReturnRequest, db: Session = Depends(get_db), access: LaboratoryAccess = Depends(laboratory_read_access),
+    verification: StockVerification = None,
+):
+    if access.terminal_session:
+        access = stock_operation.terminal_student(db, access, "return", verification, writing=True)
+    else:
+        access = lock_access(db, access)
+    return stock_operation.execute(db, access, "return", verification, body, lambda: loan_service.return_loan(
+        db, body, access.user, role=access.role, laboratory_id=access.laboratory_id, commit=False,
+    ))
 
 
 @router.get('/loans', response_model=LoanPage, summary='领用状态列表（学生仅查询本人领用单）')
 def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
                chemical_id: int | None = Query(None, ge=1), active_only: bool = True,
-               db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    borrower_id = current_user.id if current_user.role == UserRole.STUDENT else None
+               db: Session = Depends(get_db), access: LaboratoryAccess = Depends(laboratory_read_access),
+               verification: StockVerification = None):
+    if access.terminal_session:
+        access = stock_operation.terminal_student(db, access, "return", verification)
+        active_only = True
+    borrower_id = access.user.id if access.role == UserRole.STUDENT else None
     return loan_service.list_loans(
         db, page=page, size=size, chemical_id=chemical_id, active_only=active_only, borrower_id=borrower_id,
+        laboratory_id=access.laboratory_id,
     )
 
 
@@ -50,14 +84,20 @@ def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
     "/in",
     response_model=StockInResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="化学品入库（已验脸的管理员）",
+    summary="化学品入库（已验脸的管理员和本实验室老师）",
 )
 def stock_in(
     body: StockInRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_verified_admin),
+    access: LaboratoryAccess = Depends(laboratory_access),
+    verification: StockVerification = None,
 ):
-    return stock_service.stock_in(db, body, current_user)
+    access = lock_access(db, access)
+    if access.role == UserRole.STUDENT:
+        raise HTTPException(403, "本实验室的入库操作仅限管理员和老师")
+    return stock_operation.execute(db, access, "inbound", verification, body, lambda: stock_service.stock_in(
+        db, body, access.user, laboratory_id=access.laboratory_id, commit=False,
+    ))
 
 
 @router.post(
@@ -69,9 +109,13 @@ def stock_in(
 def stock_out(
     body: StockOutRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_face_verified),
+    access: LaboratoryAccess = Depends(laboratory_access),
+    verification: StockVerification = None,
 ):
-    return stock_service.stock_out(db, body, current_user)
+    access = lock_access(db, access)
+    return stock_operation.execute(db, access, "outbound", verification, body, lambda: stock_service.stock_out(
+        db, body, access.user, laboratory_id=access.laboratory_id, commit=False,
+    ))
 
 
 @router.get(
@@ -90,6 +134,7 @@ def export_records(
     end_date: date | None = Query(None, description="结束日期，如 2026-10-31"),
     keyword: str | None = Query(None, max_length=100, description="瓶码 / 名称 / CAS 关键字"),
     db: Session = Depends(get_db),
+    access: LaboratoryAccess = Depends(laboratory_access),
 ):
     content, filename = stock_service.export_records(
         db,
@@ -100,6 +145,7 @@ def export_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
+        laboratory_id=access.laboratory_id,
     )
     return _excel_response(content, filename)
 
@@ -109,9 +155,11 @@ def export_records(
     summary="仅导出勾选的出入库日志（最多 1000 条）",
     dependencies=[Depends(get_current_user)],
 )
-def export_selected_records(body: StockRecordSelection, db: Session = Depends(get_db)):
+def export_selected_records(
+    body: StockRecordSelection, db: Session = Depends(get_db), access: LaboratoryAccess = Depends(laboratory_access)
+):
     # 使用请求体传 ID，跨页选择也不受 URL 长度限制。
-    content, filename = stock_service.export_records(db, record_ids=body.record_ids)
+    content, filename = stock_service.export_records(db, record_ids=body.record_ids, laboratory_id=access.laboratory_id)
     return _excel_response(content, filename)
 
 
@@ -149,6 +197,7 @@ def list_records(
     end_date: date | None = Query(None, description="结束日期，如 2026-10-31"),
     keyword: str | None = Query(None, max_length=100, description="瓶码 / 名称 / CAS 关键字"),
     db: Session = Depends(get_db),
+    access: LaboratoryAccess = Depends(laboratory_access),
 ):
     return stock_service.list_records(
         db,
@@ -161,4 +210,5 @@ def list_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword,
+        laboratory_id=access.laboratory_id,
     )

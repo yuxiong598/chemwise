@@ -3,7 +3,7 @@
     <template #header>
       <div class="pending-header">
         <div class="pending-title">
-          <h2>{{ userStore.isStudent ? '我的待归还' : '待归还' }}</h2>
+          <h2>{{ laboratoryId ? '当前实验室待归还' : userStore.isStudent ? '我的待归还' : '待归还' }}</h2>
           <el-tag v-if="hasLoaded" :type="total > 0 ? 'danger' : 'info'" class="pending-count">{{ total }} 瓶</el-tag>
         </div>
         <el-button
@@ -35,7 +35,7 @@
         <el-table-column prop="bottle_no" label="瓶号" min-width="210" show-overflow-tooltip />
         <el-table-column v-if="expanded" prop="specification" label="规格" min-width="90" show-overflow-tooltip />
         <el-table-column v-if="expanded" prop="purity" label="纯度" min-width="85" show-overflow-tooltip />
-        <el-table-column v-if="!userStore.isStudent" prop="borrower_name" label="领用人" min-width="90" show-overflow-tooltip />
+        <el-table-column v-if="laboratoryId || !userStore.isStudent" prop="borrower_name" label="领用人" min-width="90" show-overflow-tooltip />
         <el-table-column label="领用时间" min-width="155">
           <template #default="{ row }">{{ formatDateTime(row.borrowed_at).slice(0, 16) }}</template>
         </el-table-column>
@@ -67,6 +67,7 @@ import { formatDateTime } from '@/utils/format'
 
 const router = useRouter()
 const userStore = useUserStore()
+const laboratoryId = computed(() => userStore.activeLaboratory?.id)
 const previewSize = 5
 const items = ref([]), total = ref(0), page = ref(1), loading = ref(false), failed = ref(false)
 const hasLoaded = ref(false)
@@ -79,7 +80,8 @@ async function refresh(showLoading = true) {
   const version = ++epoch
   if (showLoading) loading.value = true
   try {
-    const data = await getChemicalLoans({ active_only: true, page: page.value, size: pageSize.value })
+    const query = laboratoryId.value ? { laboratory_id: laboratoryId.value } : { active_only: true }
+    const data = await getChemicalLoans({ ...query, page: page.value, size: pageSize.value })
     if (!alive || version !== epoch) return
     const lastPage = Math.max(1, Math.ceil(data.total / pageSize.value))
     if (page.value > lastPage) {

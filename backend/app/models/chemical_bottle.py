@@ -37,6 +37,7 @@ class ChemicalBottle(Base):
     chemical_id: Mapped[int] = mapped_column(
         ForeignKey("chemical.id"), index=True, comment="所属化学品 ID"
     )
+    laboratory_id: Mapped[int | None] = mapped_column(ForeignKey("laboratory.id"), index=True)
     tare_weight: Mapped[Decimal] = mapped_column(
         Numeric(10, 4), default=Decimal("0"), server_default="0", comment="皮重(g)"
     )

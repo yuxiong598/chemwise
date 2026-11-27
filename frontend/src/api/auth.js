@@ -12,6 +12,8 @@ export function login(data) {
   return request.post('/auth/login', data)
 }
 
+export const loginLaboratory = data => request.post('/auth/laboratory-login', data)
+
 /**
  * 获取当前登录用户信息（需要 token）
  */

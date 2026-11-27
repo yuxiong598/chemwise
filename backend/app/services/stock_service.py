@@ -4,6 +4,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
+import re
 
 from fastapi import HTTPException, status
 from openpyxl import Workbook
@@ -23,6 +24,7 @@ from app.models.user import User
 from app.services import chemical_service
 from app.services.label_provider import valid_cas
 from app.services.hazard_catalog import add_catalog_categories
+from app.services.laboratory_service import get_laboratory
 from app.schemas.bottle import BottleOut, BottleUpdate
 from app.schemas.stock import (
     StockCheckOut,
@@ -52,40 +54,40 @@ def _not_found(detail: str) -> HTTPException:
 
 
 def list_bottles(
-    db: Session, chemical_id: int, status_filter: BottleStatus | None = None
+    db: Session, chemical_id: int, status_filter: BottleStatus | None = None, *, laboratory_id: int | None = None
 ) -> list[BottleOut]:
     """查询某个化学品下的所有瓶，可按状态筛选"""
     chemical = chemical_crud.get_chemical(db, chemical_id)
     if chemical is None:
         raise _not_found("化学品不存在")
 
-    bottles = bottle_crud.list_bottles(db, chemical_id, status_filter)
+    bottles = bottle_crud.list_bottles(db, chemical_id, status_filter, laboratory_id)
     return [BottleOut.model_validate(b) for b in bottles]
 
 
-def get_bottle_or_404(db: Session, bottle_no: str) -> BottleOut:
+def get_bottle_or_404(db: Session, bottle_no: str, *, laboratory_id: int | None = None) -> BottleOut:
     """按瓶号查询试剂瓶"""
     bottle = bottle_crud.get_bottle_by_no(db, bottle_no)
-    if bottle is None or bottle.is_deleted:
+    if bottle is None or bottle.is_deleted or (laboratory_id is not None and bottle.laboratory_id != laboratory_id):
         raise _not_found("试剂瓶不存在")
     return BottleOut.model_validate(bottle)
 
 
-def _lock_manageable_bottle(db: Session, chemical_id: int, bottle_id: int) -> tuple[Chemical, ChemicalBottle]:
+def _lock_manageable_bottle(db: Session, chemical_id: int, bottle_id: int, laboratory_id: int | None) -> tuple[Chemical, ChemicalBottle]:
     chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
     if chemical is None:
         raise _not_found("化学品不存在")
     bottle = bottle_crud.get_bottle_for_update(db, bottle_id, chemical_id)
-    if bottle is None or bottle.is_deleted:
+    if bottle is None or bottle.is_deleted or (laboratory_id is not None and bottle.laboratory_id != laboratory_id):
         raise _not_found("试剂瓶不存在")
     if bottle.status == BottleStatus.BORROWED:
         raise HTTPException(409, "该瓶领用中，请完成归还后再操作")
     return chemical, bottle
 
 
-def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpdate) -> BottleOut:
+def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpdate, *, laboratory_id: int | None = None) -> BottleOut:
     try:
-        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id)
+        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id, laboratory_id)
         changes = body.model_dump(exclude_unset=True)
         for field, value in changes.items():
             if field == "remark":
@@ -110,9 +112,9 @@ def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpd
     return BottleOut.model_validate(bottle)
 
 
-def delete_bottle(db: Session, chemical_id: int, bottle_id: int) -> None:
+def delete_bottle(db: Session, chemical_id: int, bottle_id: int, *, laboratory_id: int | None = None) -> None:
     try:
-        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id)
+        chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id, laboratory_id)
         bottle.is_deleted = True
         db.flush()
         chemical.stock = _bottle_stock_sum(db, chemical_id, for_update=True)
@@ -153,9 +155,11 @@ def _record_out(
     )
 
 
-def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInResponse:
+def stock_in(
+    db: Session, body: StockInRequest, operator: User, *, laboratory_id: int | None = None, commit: bool = True,
+) -> StockInResponse:
     """
-    入库：仅管理员
+    入库：管理员和有实验室入库权限的老师
     - 实验室空瓶不复用：瓶号已存在（无论状态）直接拒绝
     - 库存按带瓶毛重记录；皮重只作参考净量，不参与库存扣减
     - 同一事务内锁品种行、建瓶、写流水、累加带瓶库存
@@ -188,9 +192,11 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
             raise _bad_request("毛重必须大于皮重")
 
         add_catalog_categories(db, chemical)
+        before_stock = stock_for_write(db, chemical, laboratory_id)
         bottle = ChemicalBottle(
             bottle_no=body.bottle_no,
             chemical_id=chemical.id,
+            laboratory_id=laboratory_id,
             tare_weight=tare,
             initial_weight=body.gross_weight,
             current_weight=body.gross_weight,
@@ -201,13 +207,13 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
 
         # 3. 入库量 = 带瓶毛重；写流水并累加带瓶库存
         quantity = body.gross_weight
-        before_stock = chemical.stock
         after_stock = before_stock + quantity
         record = record_crud.create_record(
             db,
             {
                 "chemical_id": chemical.id,
                 "bottle_id": bottle.id,
+                "laboratory_id": laboratory_id,
                 "operator_id": operator.id,
                 "type": StockRecordType.IN,
                 "quantity": quantity,
@@ -220,10 +226,13 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
                 "purpose": body.purpose,
             },
         )
-        chemical.stock = after_stock
+        chemical.stock += quantity
 
-        # 4. 提交事务：流水、瓶、库存任意一步失败都整体回滚
-        db.commit()
+        # 有逐笔凭据时，由调用方一起提交凭据、流水、瓶和库存。
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except HTTPException:
         db.rollback()
         raise
@@ -248,11 +257,13 @@ def stock_in(db: Session, body: StockInRequest, operator: User) -> StockInRespon
             operator_name=operator_name,
         ),
         bottle=BottleOut.model_validate(bottle),
-        chemical_stock=float(chemical.stock),
+        chemical_stock=float(record.after_stock),
     )
 
 
-def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutResponse:
+def stock_out(
+    db: Session, body: StockOutRequest, operator: User, *, laboratory_id: int | None = None, commit: bool = True,
+) -> StockOutResponse:
     """
     出库：登录用户均可（学生可出库）
     - 用量 Q = 出库前毛重 - 出库后毛重
@@ -267,7 +278,7 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
     try:
         # 1. 先查瓶，拿到 chemical_id（chemical_id 不会变，读一次即可）
         bottle = bottle_crud.get_bottle_by_no(db, body.bottle_no)
-        if bottle is None or bottle.is_deleted:
+        if bottle is None or bottle.is_deleted or (laboratory_id is not None and bottle.laboratory_id != laboratory_id):
             raise _not_found("试剂瓶不存在")
         bottle_no = bottle.bottle_no
 
@@ -310,7 +321,7 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
         will_be_empty = (body.weight_after - bottle.tare_weight) <= EMPTY_NET_THRESHOLD
         residual = body.weight_after if will_be_empty else Decimal("0")
 
-        before_stock = chemical.stock
+        before_stock = stock_for_write(db, chemical, laboratory_id)
         after_stock = before_stock - quantity - loss - residual
         if after_stock < 0:
             raise _bad_request("库存对账异常：用量/损耗大于当前库存，请先按瓶重算库存")
@@ -321,6 +332,7 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
             {
                 "chemical_id": chemical.id,
                 "bottle_id": bottle.id,
+                "laboratory_id": laboratory_id,
                 "operator_id": operator.id,
                 "type": StockRecordType.OUT,
                 "quantity": quantity,
@@ -337,9 +349,12 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
         bottle.current_weight = body.weight_after
         if will_be_empty:
             bottle.status = BottleStatus.EMPTY
-        chemical.stock = after_stock
+        chemical.stock += after_stock - before_stock
 
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except HTTPException:
         db.rollback()
         raise
@@ -360,20 +375,22 @@ def stock_out(db: Session, body: StockOutRequest, operator: User) -> StockOutRes
             operator_name=operator_name,
         ),
         bottle=BottleOut.model_validate(bottle),
-        chemical_stock=float(chemical.stock),
+        chemical_stock=float(record.after_stock),
         weight_warning=weight_warning,
     )
 
 
 # ==================== 库存对账 / 重算 ====================
 
-def _bottle_stock_sum(db: Session, chemical_id: int, *, for_update: bool = False) -> Decimal:
+def _bottle_stock_sum(db: Session, chemical_id: int, *, for_update: bool = False, laboratory_id: int | None = None) -> Decimal:
     """在库及领用中瓶的账面毛重汇总，领用中用量尚待归还结算。"""
     conditions = (
         ChemicalBottle.chemical_id == chemical_id,
         ChemicalBottle.is_deleted.is_(False),
         ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
     )
+    if laboratory_id is not None:
+        conditions += (ChemicalBottle.laboratory_id == laboratory_id,)
     if for_update:
         # MySQL 的普通 SELECT 可能沿用加锁之前的读快照。
         weights = db.scalars(select(ChemicalBottle.current_weight).where(*conditions).with_for_update())
@@ -382,14 +399,20 @@ def _bottle_stock_sum(db: Session, chemical_id: int, *, for_update: bool = False
     return db.scalar(stmt) or Decimal("0")
 
 
-def get_stock_check(db: Session, chemical_id: int) -> StockCheckOut:
+def stock_for_write(db: Session, chemical: Chemical, laboratory_id: int | None) -> Decimal:
+    return chemical.stock if laboratory_id is None else _bottle_stock_sum(
+        db, chemical.id, for_update=True, laboratory_id=laboratory_id
+    )
+
+
+def get_stock_check(db: Session, chemical_id: int, *, laboratory_id: int | None = None) -> StockCheckOut:
     """对比缓存库存与按瓶汇总，只读"""
     chemical = chemical_crud.get_chemical(db, chemical_id)
     if chemical is None:
         raise _not_found("化学品不存在")
 
-    cached = chemical.stock
-    bottle_sum = _bottle_stock_sum(db, chemical_id)
+    bottle_sum = _bottle_stock_sum(db, chemical_id, laboratory_id=laboratory_id)
+    cached = chemical.stock if laboratory_id is None else bottle_sum
     return StockCheckOut(
         chemical_id=chemical.id,
         chinese_name=chemical.chinese_name,
@@ -399,14 +422,14 @@ def get_stock_check(db: Session, chemical_id: int) -> StockCheckOut:
     )
 
 
-def recalc_stock(db: Session, chemical_id: int) -> StockRecalcOut:
+def recalc_stock(db: Session, chemical_id: int, *, laboratory_id: int | None = None) -> StockRecalcOut:
     """按在库瓶重算单个品种的带瓶库存，仅管理员"""
     try:
         chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
         if chemical is None:
             raise _not_found("化学品不存在")
 
-        old_stock = chemical.stock
+        old_stock = stock_for_write(db, chemical, laboratory_id)
         new_stock = _bottle_stock_sum(db, chemical_id, for_update=True)
         chemical.stock = new_stock
         db.commit()
@@ -417,6 +440,8 @@ def recalc_stock(db: Session, chemical_id: int) -> StockRecalcOut:
         db.rollback()
         raise
 
+    if laboratory_id is not None:
+        new_stock = old_stock
     return StockRecalcOut(
         chemical_id=chemical.id,
         chinese_name=chemical.chinese_name,
@@ -519,6 +544,7 @@ def list_records(
     start_date: date | None = None,
     end_date: date | None = None,
     keyword: str | None = None,
+    laboratory_id: int | None = None,
 ) -> StockRecordPage:
     """出入库记录分页查询"""
     _validate_date_range(start_date, end_date)
@@ -534,6 +560,7 @@ def list_records(
         start_date=start_date,
         end_date=end_date,
         keyword=keyword.strip() if keyword else None,
+        laboratory_id=laboratory_id,
     )
     return StockRecordPage(
         items=[_record_out_from_orm(record) for record in records],
@@ -554,6 +581,7 @@ def export_records(
     end_date: date | None = None,
     keyword: str | None = None,
     record_ids: list[int] | None = None,
+    laboratory_id: int | None = None,
 ) -> tuple[bytes, str]:
     """按筛选条件或明确 ID 导出 xlsx，返回 (文件内容, 文件名)。"""
     _validate_date_range(start_date, end_date)
@@ -572,11 +600,13 @@ def export_records(
         end_date=end_date,
         keyword=keyword,
         record_ids=record_ids,
+        laboratory_id=laboratory_id,
     )
     if record_ids is not None and len(records) != len(set(record_ids)):
         raise _bad_request("部分所选日志不存在或不符合条件，请刷新后重新选择")
 
     now = datetime.now()
+    laboratory_name = get_laboratory(db, laboratory_id).name if laboratory_id is not None else None
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "出入库记录"
@@ -585,7 +615,10 @@ def export_records(
     # 标题行
     sheet.merge_cells("A1:R1")
     title_cell = sheet["A1"]
-    title_cell.value = "化学品出入库记录（库存按带瓶质量）"
+    title_cell.value = (
+        f"化学品出入库记录 · {laboratory_name}（库存按带瓶质量）"
+        if laboratory_name else "化学品出入库记录（库存按带瓶质量）"
+    )
     title_cell.font = Font(size=14, bold=True)
     title_cell.alignment = Alignment(horizontal="center", vertical="center")
     sheet.row_dimensions[1].height = 28
@@ -677,4 +710,7 @@ def export_records(
     buffer = BytesIO()
     workbook.save(buffer)
     filename = f"出入库记录_{now:%Y%m%d_%H%M%S}.xlsx"
+    if laboratory_name:
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", laboratory_name).strip(" .") or str(laboratory_id)
+        filename = f"出入库记录_{safe_name}_{now:%Y%m%d_%H%M%S}.xlsx"
     return buffer.getvalue(), filename

@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.models.chemical import Chemical
-from app.models.ocr_record import OcrRecord
+from app.models.ocr_record import OcrRecord, TerminalOcrScope
 from app.models.user import UserRole
 from app.schemas.chemical import ChemicalCreate, ChemicalOut
 from app.schemas.ocr import OcrOut
@@ -19,8 +19,16 @@ from app.services.ocr_queue import EXPIRED_MESSAGE, ocr_queue
 from app.services.label_provider import valid_cas
 
 
-def get_record(db, record_id, actor, *, lock=False):
-    statement = select(OcrRecord).where(OcrRecord.id == record_id)
+def in_terminal_scope(statement, terminal_scope):
+    if terminal_scope:
+        return statement.join(TerminalOcrScope, TerminalOcrScope.record_id == OcrRecord.id).where(
+            TerminalOcrScope.verification_id == terminal_scope
+        )
+    return statement
+
+
+def get_record(db, record_id, actor, *, lock=False, terminal_scope=None):
+    statement = in_terminal_scope(select(OcrRecord).where(OcrRecord.id == record_id), terminal_scope)
     if actor.role != UserRole.ADMIN:
         statement = statement.where(OcrRecord.operator_id == actor.id)
     if lock:
@@ -57,7 +65,7 @@ def _decode_image(encoded):
     return content, extension
 
 
-def submit(db, body, actor):
+def submit(db, body, actor, *, terminal_scope=None):
     if not settings.DEEPSEEK_API_KEY.strip():
         raise HTTPException(503, "标签识别尚未配置 API Key，请联系管理员或使用人工输入")
     if not ocr_queue.running:
@@ -72,7 +80,9 @@ def submit(db, body, actor):
         db.rollback()
         record = db.scalar(select(OcrRecord).where(OcrRecord.request_id == request_id))
         if record:
-            if record.operator_id != actor_id or record.image_hash != digest:
+            scope = db.get(TerminalOcrScope, record.id)
+            if (record.operator_id != actor_id or record.image_hash != digest
+                    or (scope.verification_id if scope else None) != terminal_scope):
                 raise HTTPException(409, "请求编号已使用，请重新选择图片")
             return record_out(db, record)
         active = db.scalar(select(func.count()).select_from(OcrRecord).where(
@@ -80,8 +90,9 @@ def submit(db, body, actor):
         queued = db.scalar(select(func.count()).select_from(OcrRecord).where(OcrRecord.status == "queued"))
         if active >= ocr_queue.concurrency + settings.OCR_QUEUE_SIZE or queued >= settings.OCR_QUEUE_SIZE:
             raise HTTPException(503, "识别队列已满，请稍后再试或使用人工输入", headers={"Retry-After": "5"})
-        own_active = db.scalar(select(OcrRecord.id).where(OcrRecord.operator_id == actor_id,
-                                                        OcrRecord.status.in_(["queued", "processing"])))
+        own_active = db.scalar(in_terminal_scope(select(OcrRecord.id).where(
+            OcrRecord.operator_id == actor_id, OcrRecord.status.in_(["queued", "processing"])
+        ).limit(1), terminal_scope))
         if own_active:
             raise HTTPException(409, "您已有正在排队或识别的任务，请等待结果或先放弃该任务")
         filename = request_id + extension
@@ -92,6 +103,9 @@ def submit(db, body, actor):
             record = OcrRecord(request_id=request_id, operator_id=actor_id, image_path=filename,
                                image_hash=digest, model_name=settings.DEEPSEEK_MODEL, status="queued")
             db.add(record)
+            if terminal_scope:
+                db.flush()
+                db.add(TerminalOcrScope(record_id=record.id, verification_id=terminal_scope))
             db.commit()
             db.refresh(record)
         except Exception:
@@ -101,9 +115,9 @@ def submit(db, body, actor):
         return record_out(db, record)
 
 
-def discard(db, record_id, actor):
+def discard(db, record_id, actor, *, terminal_scope=None):
     try:
-        record = get_record(db, record_id, actor, lock=True)
+        record = get_record(db, record_id, actor, lock=True, terminal_scope=terminal_scope)
         if record.status == "confirmed":
             raise HTTPException(409, "已确认的识别记录不能放弃")
         record.status = "discarded"
@@ -116,9 +130,9 @@ def discard(db, record_id, actor):
         raise
 
 
-def confirm(db, record_id, body, actor):
+def confirm(db, record_id, body, actor, *, terminal_scope=None):
     try:
-        record = get_record(db, record_id, actor, lock=True)
+        record = get_record(db, record_id, actor, lock=True, terminal_scope=terminal_scope)
         request_data = body.model_dump(mode="json")
         if record.status == "confirmed":
             if (record.confirmed_result or {}).get("request") != request_data:
@@ -169,7 +183,8 @@ def confirm(db, record_id, body, actor):
                                   category_id=body.category_id, hazard_category_ids=body.hazard_category_ids, min_stock=body.min_stock, unit="g")
             chemical = Chemical(**chemical_service.chemical_create_data(db, data))
             db.add(chemical)
-        hazard_catalog.add_catalog_categories(db, chemical)
+        if not terminal_scope:
+            hazard_catalog.add_catalog_categories(db, chemical)
         db.flush()
         record.chemical_id = chemical.id
         record.confirmed_result = {"request": request_data, "chemical": ChemicalOut.model_validate(chemical).model_dump(mode="json")}

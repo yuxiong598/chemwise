@@ -37,24 +37,39 @@
           </el-breadcrumb>
         </div>
 
-        <el-dropdown trigger="click" @command="handleCommand">
-          <span class="user-info">
-            <el-avatar :size="30" :icon="UserFilled" />
-            <span class="user-name">{{ userStore.userInfo?.real_name || userStore.userInfo?.username }}</span>
-            <el-tag size="small" effect="plain">{{ userStore.roleLabel }}</el-tag>
-            <el-icon><ArrowDown /></el-icon>
-          </span>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <div class="header-right">
+          <el-select
+            v-if="userStore.laboratories.length > 1 || (userStore.isAdmin && userStore.laboratories.length)"
+            :model-value="userStore.selectedLaboratoryId"
+            aria-label="当前实验室"
+            placeholder="选择实验室"
+            class="laboratory-select"
+            @change="switchLaboratory"
+          >
+            <el-option v-for="lab in userStore.laboratories" :key="lab.id" :value="lab.id" :label="lab.name" />
+          </el-select>
+          <span v-else-if="userStore.activeLaboratory" class="laboratory-name">{{ userStore.activeLaboratory.name }}</span>
+          <el-dropdown trigger="click" @command="handleCommand">
+            <span class="user-info">
+              <el-avatar :size="30" :icon="UserFilled" />
+              <span class="user-name">{{ userStore.userInfo?.real_name || userStore.userInfo?.username }}</span>
+              <el-tag size="small" effect="plain">{{ userStore.roleLabel }}</el-tag>
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="logout" :icon="SwitchButton">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </el-header>
 
       <!-- 主内容区 -->
       <el-main class="main">
-        <router-view />
+        <el-empty v-if="requiresLaboratory" :description="userStore.laboratories.length
+          ? '请在顶部选择实验室' : '此账号尚未分配实验室，请联系管理员'" />
+        <router-view v-else :key="route.meta.laboratoryScoped ? route.name + ':' + userStore.selectedLaboratoryId : 'global'" />
       </el-main>
       <SiteFooter />
     </el-container>
@@ -110,7 +125,10 @@ const menuList = computed(() => {
   const children = layoutRoute?.children || []
 
   function buildMenu(routes, parent = '') {
-    return routes.filter(child => !child.meta?.hidden && (!child.meta?.adminOnly || userStore.isAdmin))
+    return routes.filter(child => !child.meta?.hidden
+      && (!userStore.isTerminal || child.meta?.terminal)
+      && (!child.meta?.adminOnly || userStore.isAdmin)
+      && (!child.meta?.laboratoryManager || userStore.canManageMembers))
       .map(child => {
         const path = `${parent}/${child.path}`
         return { path, title: child.meta?.title, icon: child.meta?.icon,
@@ -126,6 +144,19 @@ const breadcrumbs = computed(() =>
     .filter((record) => record.meta?.title)
     .map((record) => ({ path: record.path, title: record.meta.title }))
 )
+const requiresLaboratory = computed(() => route.meta.laboratoryScoped && !userStore.activeLaboratory
+  && (!userStore.isAdmin || userStore.laboratories.length > 0))
+
+async function switchLaboratory(id) {
+  const name = route.name
+  if (['Inbound', 'Borrow', 'Return'].includes(name)) {
+    const failure = await router.push('/dashboard')
+    if (failure) return
+  }
+  userStore.setLaboratory(id)
+  if (name !== route.name && (name !== 'Inbound' || userStore.canManageMembers)) await router.push({ name })
+  if (route.meta.laboratoryManager && !userStore.canManageMembers) await router.replace('/dashboard')
+}
 
 async function handleCommand(command) {
   if (command !== 'logout') return
@@ -187,6 +218,15 @@ async function handleCommand(command) {
   align-items: center;
   gap: 16px;
 }
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.laboratory-select { width: 180px; }
+.laboratory-name { font-size: 14px; }
 
 .collapse-btn {
   cursor: pointer;

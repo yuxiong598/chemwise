@@ -3,14 +3,18 @@
     <template #header>
       <span>{{ returning ? '化学品归还' : '化学品领用' }}</span>
     </template>
-    <StockIdentityGate>
+    <StockIdentityGate :operation="mode" :verification="operationVerification" :completed="!!result"
+                       :operator-name="operatorName" @verified="acceptVerification">
       <div :inert="canceling || undefined">
         <el-steps :active="currentStep" finish-status="success" align-center class="steps">
           <el-step v-for="step in steps" :key="step" :title="step" />
         </el-steps>
 
         <div v-show="currentStep === 0" class="step-body">
-          <LabelRecognition ref="labelRef" :initial-chemical="selectedChemical" :draft-mode="mode" @picked="acceptChemical" @clear="clearChemical" />
+          <LabelRecognition v-if="!userStore.isTerminal || !result" ref="labelRef"
+                            :initial-chemical="selectedChemical" :draft-mode="mode"
+                            :terminal-verification="userStore.isTerminal ? operationVerification : null"
+                            @picked="acceptChemical" @clear="clearChemical" @verification-expired="reset" />
           <el-descriptions v-if="selectedChemical" :column="2" border>
             <el-descriptions-item label="化学品">{{ selectedChemical.chinese_name }}</el-descriptions-item>
             <el-descriptions-item label="CAS 号">{{ selectedChemical.cas_no || '-' }}</el-descriptions-item>
@@ -66,16 +70,16 @@
           <el-descriptions :column="2" border>
             <el-descriptions-item label="化学品">{{ result.chemical_name }}</el-descriptions-item>
             <el-descriptions-item label="瓶号">{{ result.bottle_no }}</el-descriptions-item>
-            <el-descriptions-item label="领用人">{{ result.borrower_name }}</el-descriptions-item>
+            <el-descriptions-item v-if="!userStore.isTerminal" label="领用人">{{ result.borrower_name }}</el-descriptions-item>
             <el-descriptions-item label="领用时间">{{ formatDateTime(result.borrowed_at) }}</el-descriptions-item>
-            <el-descriptions-item v-if="returning" label="归还操作人">{{ result.returned_by_name }}</el-descriptions-item>
+            <el-descriptions-item v-if="returning && !userStore.isTerminal" label="归还操作人">{{ result.returned_by_name }}</el-descriptions-item>
             <el-descriptions-item v-if="returning" label="实际用量">{{ formatWeight(result.quantity) }}</el-descriptions-item>
             <el-descriptions-item label="瓶状态">{{ returning ? (result.is_empty ? '已用完' : '在库') : '领用中 · 未归还' }}</el-descriptions-item>
           </el-descriptions>
           <div class="result-actions">
-            <el-button type="primary" @click="cancelOperation">{{ returning ? '继续归还' : '继续领用' }}</el-button>
+            <el-button type="primary" @click="startNextOperation">{{ returning ? '继续归还' : '继续领用' }}</el-button>
             <el-button @click="router.push('/dashboard')">返回首页</el-button>
-            <el-button @click="switchPerson">切换人员</el-button>
+            <el-button v-if="!userStore.isTerminal" @click="switchPerson">切换人员</el-button>
           </div>
         </div>
 
@@ -114,6 +118,7 @@ const route = useRoute(), router = useRouter(), userStore = useUserStore()
 const formatWeight = value => sharedFormatWeight(value, 4)
 const currentStep = ref(0), submitting = ref(false), bottlesLoading = ref(false), restoredDraft = ref(false)
 const selectedChemical = ref(null), selectedBottle = ref(null), selectedLoan = ref(null), result = ref(null), bottles = ref([])
+const operationVerification = ref(null), operatorName = ref('')
 const labelRef = ref(), balanceRef = ref(), automaticWeight = ref(false)
 const form = reactive({ chemical_id: null, bottle_no: '', weight: null, purpose: '', is_empty: false, request_id: newRequestId() })
 let epoch = 0, alive = true
@@ -126,6 +131,10 @@ function clearBottle() {
 }
 function clearChemical() { form.chemical_id = null; selectedChemical.value = null; clearBottle() }
 function acceptChemical(chemical) { clearBottle(); selectedChemical.value = chemical; form.chemical_id = chemical.id }
+function acceptVerification(verification, name) {
+  operationVerification.value = verification
+  operatorName.value = name || ''
+}
 function selectBottle(row) {
   if (!row) return
   selectedLoan.value = returning ? row : null
@@ -144,11 +153,11 @@ async function fetchBottles() {
   try {
     let items
     if (returning) {
-      const first = await getChemicalLoans({ chemical_id: chemicalId, active_only: true, page: 1, size: 100 })
+      const first = await getChemicalLoans({ chemical_id: chemicalId, active_only: true, page: 1, size: 100 }, operationVerification.value)
       items = first.items
       for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
         if (!alive || version !== epoch) return false
-        const data = await getChemicalLoans({ chemical_id: chemicalId, active_only: true, page, size: 100 })
+        const data = await getChemicalLoans({ chemical_id: chemicalId, active_only: true, page, size: 100 }, operationVerification.value)
         items = items.concat(data.items)
       }
     } else items = await getChemicalBottles(chemicalId, { status: 'in_stock' })
@@ -159,7 +168,10 @@ async function fetchBottles() {
     if (wanted) selectBottle(wanted)
     else if (items.length === 1) selectBottle(items[0])
     return true
-  } catch { return false }
+  } catch (error) {
+    if (userStore.isTerminal && error.response?.headers?.['x-stock-face-verification'] === 'required') reset()
+    return false
+  }
   finally { if (alive && version === epoch) bottlesLoading.value = false }
 }
 async function locateBottle() {
@@ -204,19 +216,27 @@ async function submit() {
   submitting.value = true
   try {
     result.value = returning
-      ? await returnChemical({ loan_id: selectedLoan.value.id, weight_after: form.weight, is_empty: form.is_empty, note: form.purpose || null })
-      : await borrowChemical({ request_id: form.request_id, bottle_no: selectedBottle.value.bottle_no, weight_before: form.weight, purpose: form.purpose || null })
+      ? await returnChemical({ loan_id: selectedLoan.value.id, weight_after: form.weight, is_empty: form.is_empty, note: form.purpose || null }, operationVerification.value)
+      : await borrowChemical({ request_id: form.request_id, bottle_no: selectedBottle.value.bottle_no, weight_before: form.weight, purpose: form.purpose || null }, operationVerification.value)
     currentStep.value = 3
+    operationVerification.value = null
     ElMessage.success(returning ? '归还成功，领用结束' : '领用成功，可离开终端使用')
-  } catch { /* 请求层提示；保留请求 ID 供网络重试 */ }
+  } catch (error) {
+    if (error.response?.headers?.['x-stock-face-verification'] === 'required') {
+      if (userStore.isTerminal) reset()
+      else operationVerification.value = null
+    }
+  }
   finally { submitting.value = false }
 }
 function reset() {
+  operationVerification.value = null
+  operatorName.value = ''
   clearChemical(); form.purpose = ''; form.request_id = newRequestId()
   result.value = null; currentStep.value = 0; restoredDraft.value = false; bottlesLoading.value = false
 }
 const { cancel: cancelOperation, canceling } = useStockDraft({
-  mode, labelRef, submitting, finished: () => currentStep.value === 3,
+  mode, labelRef, submitting, persist: !userStore.isTerminal, finished: () => currentStep.value === 3,
   snapshot: () => ({ form: { ...form }, currentStep: currentStep.value, chemical: selectedChemical.value, selectedBottle: selectedBottle.value, selectedLoan: selectedLoan.value, result: result.value }),
   restore: saved => {
     const savedLoan = saved.result || saved.selectedLoan
@@ -226,6 +246,10 @@ const { cancel: cancelOperation, canceling } = useStockDraft({
     selectedLoan.value = saved.selectedLoan || null; result.value = saved.result || null; restoredDraft.value = true
   }, reset
 })
+async function startNextOperation() {
+  if (!await cancelOperation()) return
+  if (userStore.isTerminal && Object.keys(route.query).length) await router.replace({ name: route.name })
+}
 async function switchPerson() {
   const failure = await router.push('/dashboard')
   if (failure) return
