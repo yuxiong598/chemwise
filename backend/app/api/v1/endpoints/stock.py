@@ -68,6 +68,7 @@ def return_chemical(
 @router.get('/loans', response_model=LoanPage, summary='领用状态列表（学生仅查询本人领用单）')
 def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
                chemical_id: int | None = Query(None, ge=1), active_only: bool = True,
+               bottle_no: str | None = Query(None, min_length=1, max_length=50),
                db: Session = Depends(get_db), access: LaboratoryAccess = Depends(laboratory_read_access),
                verification: StockVerification = None):
     if access.terminal_session:
@@ -76,7 +77,7 @@ def list_loans(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
     borrower_id = access.user.id if access.role == UserRole.STUDENT else None
     return loan_service.list_loans(
         db, page=page, size=size, chemical_id=chemical_id, active_only=active_only, borrower_id=borrower_id,
-        laboratory_id=access.laboratory_id,
+        laboratory_id=access.laboratory_id, bottle_no=bottle_no,
     )
 
 

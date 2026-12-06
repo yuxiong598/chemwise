@@ -36,7 +36,10 @@ export const saveDraftImage = (key, image) => imageStore('put', key, image)
 export const loadDraftImage = (key) => imageStore('get', key)
 export const deleteDraftImage = (key) => imageStore('delete', key)
 
-export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submitting, finished, persist = true }) {
+export function useStockDraft({
+  mode, snapshot, restore, reset, labelRef, submitting, finished, persist = true,
+  hasWork = () => snapshot().form.chemical_id || snapshot().currentStep > 0
+}) {
   const key = persist ? draftKey(mode) : null
   let leaving = false
   const canceling = ref(false)
@@ -49,14 +52,14 @@ export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submit
   }
 
   async function cancel() {
-    if (canceling.value || submitting.value || labelRef.value?.isConfirming()) {
+    if (canceling.value || submitting.value || labelRef?.value?.isConfirming()) {
       ElMessage.warning('正在提交，请等待操作结果后再取消或离开')
       return false
     }
     canceling.value = true
     try {
-      if (labelRef.value) await labelRef.value.cancel()
-      else if (key) {
+      if (labelRef?.value) await labelRef.value.cancel()
+      else if (labelRef && key) {
         const savedRecognition = readDraft(`${key}_recognition`)
         if (savedRecognition) {
           const record = savedRecognition.job || (savedRecognition.requestId ? await getOcrByRequest(savedRecognition.requestId) : null)
@@ -81,13 +84,13 @@ export function useStockDraft({ mode, snapshot, restore, reset, labelRef, submit
       reset()
       return true
     }
-    if (canceling.value || submitting.value || labelRef.value?.isConfirming()) {
+    if (canceling.value || submitting.value || labelRef?.value?.isConfirming()) {
       ElMessage.warning('正在提交，请等待操作结果后再离开')
       return false
     }
-    const savedRecognition = key ? readDraft(`${key}_recognition`) : null
-    const recognition = labelRef.value ? labelRef.value.hasWork() : !!(savedRecognition?.job || savedRecognition?.hasImage || savedRecognition?.manualMode)
-    if (!finished() && (recognition || snapshot().form.chemical_id || snapshot().currentStep > 0)) {
+    const savedRecognition = labelRef && key ? readDraft(`${key}_recognition`) : null
+    const recognition = labelRef?.value ? labelRef.value.hasWork() : !!(savedRecognition?.job || savedRecognition?.hasImage || savedRecognition?.manualMode)
+    if (!finished() && (recognition || hasWork())) {
       try {
         await ElMessageBox.confirm('切换页面会清空当前未完成的操作，是否继续？未提交内容不会写入库存。', '离开当前操作', {
           type: 'warning', confirmButtonText: '清空并切换', cancelButtonText: '继续当前操作'

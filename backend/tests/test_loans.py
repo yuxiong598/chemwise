@@ -38,7 +38,7 @@ class LoanTests(unittest.TestCase):
         category = ChemicalCategory(name='测试分类')
         self.users = [User(username=role.value, password_hash='test', real_name=role.value, role=role) for role in UserRole]
         self.db.add_all([category, *self.users]); self.db.flush()
-        self.chemical = Chemical(chinese_name='测试化学品', category_id=category.id, stock=Decimal('1200'), min_stock=0)
+        self.chemical = Chemical(chinese_name='测试化学品', cas_no='67-66-3', category_id=category.id, stock=Decimal('1200'), min_stock=0)
         self.db.add(self.chemical); self.db.flush()
         self.bottles = [ChemicalBottle(chemical_id=self.chemical.id, bottle_no=f'B{i}', tare_weight=Decimal('100'),
                                        initial_weight=Decimal('600'), current_weight=Decimal('600')) for i in range(2)]
@@ -190,12 +190,18 @@ class LoanTests(unittest.TestCase):
         self.assertEqual(loan_service.list_loans(self.db).total, 1)
 
     def test_pagination_and_variety_filter(self):
-        self.borrow(); self.borrow('B1')
+        first_loan = self.borrow()
+        second_loan = self.borrow('B1')
         first = loan_service.list_loans(self.db, page=1, size=1)
         second = loan_service.list_loans(self.db, page=2, size=1)
         self.assertEqual(first.total, 2)
         self.assertNotEqual(first.items[0].id, second.items[0].id)
         self.assertEqual(loan_service.list_loans(self.db, chemical_id=999).total, 0)
+        self.assertEqual([loan.id for loan in loan_service.list_loans(self.db, bottle_no='B1').items], [second_loan.id])
+        self.assertEqual(loan_service.list_loans(self.db, bottle_no='missing').total, 0)
+        self.finish(first_loan)
+        self.assertEqual(loan_service.list_loans(self.db, bottle_no='B0').total, 0)
+        self.assertEqual(loan_service.list_loans(self.db, bottle_no='B0', active_only=False).total, 1)
 
     def test_http_endpoints_apply_resolved_roles_and_require_authentication(self):
         app = FastAPI()
@@ -262,6 +268,13 @@ class LoanTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(page['total'], 1)
             self.assertEqual([item['id'] for item in page['items']], [own.id])
+            status, scanned = asyncio.run(request('GET', '/stock/loans', query=f'bottle_no={own.bottle_no}&size=1'))
+            self.assertEqual(status, 200)
+            self.assertEqual([item['id'] for item in scanned['items']], [own.id])
+            self.assertEqual(scanned['items'][0]['cas_no'], self.chemical.cas_no)
+            status, hidden = asyncio.run(request('GET', '/stock/loans', query=f'bottle_no={other.bottle_no}&size=1'))
+            self.assertEqual(status, 200)
+            self.assertEqual(hidden['total'], 0)
             status, history = asyncio.run(request('GET', '/stock/loans', query='active_only=false'))
             self.assertEqual(status, 200)
             self.assertIn(own.id, [item['id'] for item in history['items']])

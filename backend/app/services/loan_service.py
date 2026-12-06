@@ -29,6 +29,7 @@ def _out(row) -> LoanOut:
     loan, chemical, bottle, borrower, returner = row
     return LoanOut(
         id=loan.id, chemical_id=chemical.id, chemical_name=chemical.chinese_name,
+        cas_no=chemical.cas_no,
         specification=chemical.specification, purity=chemical.purity,
         bottle_id=bottle.id, bottle_no=bottle.bottle_no, tare_weight=float(bottle.tare_weight), borrower_id=borrower.id,
         borrower_name=borrower.real_name or borrower.username,
@@ -51,7 +52,8 @@ def get_loan(db: Session, loan_id: int) -> LoanOut:
 
 
 def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=True,
-               borrower_id: int | None = None, laboratory_id: int | None = None) -> LoanPage:
+               borrower_id: int | None = None, laboratory_id: int | None = None,
+               bottle_no: str | None = None) -> LoanPage:
     conditions = []
     if active_only:
         conditions.append(ChemicalLoan.active_bottle_id.is_not(None))
@@ -61,6 +63,9 @@ def list_loans(db: Session, *, page=1, size=20, chemical_id=None, active_only=Tr
         conditions.append(ChemicalLoan.borrower_id == borrower_id)
     if laboratory_id is not None:
         conditions.append(ChemicalLoan.laboratory_id == laboratory_id)
+    if bottle_no is not None:
+        bottle_id = select(ChemicalBottle.id).where(ChemicalBottle.bottle_no == bottle_no).scalar_subquery()
+        conditions.append(ChemicalLoan.bottle_id == bottle_id)
     total = db.scalar(select(func.count()).select_from(ChemicalLoan).where(*conditions)) or 0
     rows = db.execute(_query().where(*conditions).order_by(ChemicalLoan.borrowed_at, ChemicalLoan.id)
                       .offset((page - 1) * size).limit(size)).all()

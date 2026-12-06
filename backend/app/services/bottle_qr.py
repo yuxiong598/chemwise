@@ -22,7 +22,7 @@ def decode_school_bottle_qr(photo: bytes) -> str:
         import cv2
         import numpy as np
     except (ImportError, OSError):
-        raise HTTPException(503, '二维码识别服务暂不可用，请使用扫码枪或手输瓶号') from None
+        raise HTTPException(503, '二维码识别服务暂不可用') from None
 
     try:
         image = cv2.imdecode(np.frombuffer(photo, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)

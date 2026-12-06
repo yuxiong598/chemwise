@@ -23,28 +23,28 @@ function loadComponent(name, deps, props = {}) {
 }
 
 function workflow(mode, saved = null, userInfo = null, isTerminal = false) {
-  const chemical = { id: 1, chinese_name: '试剂' }
-  const bottle = { id: 10, bottle_no: 'B10', chemical_id: 1, tare_weight: 100, current_weight: 600, status: 'in_stock' }
-  const loan = { id: 20, chemical_id: 1, bottle_id: 10, bottle_no: 'B10', borrower_name: '学生甲', weight_before: 600, tare_weight: 100 }
-  const calls = [], loanChecks = [], warnings = []
+  const bottle = { id: 10, bottle_no: 'B10', chemical_id: 1, chemical_name: '试剂', cas_no: '67-66-3', tare_weight: 100, current_weight: 600, status: 'in_stock' }
+  const loan = { id: 20, chemical_id: 1, chemical_name: '试剂', cas_no: '67-66-3', bottle_id: 10, bottle_no: 'B10', borrower_name: '学生甲', weight_before: 600, tare_weight: 100 }
+  const calls = [], loanChecks = [], warnings = [], navigations = []
   let draftOptions, serial = 0, onBorrow = async body => ({ ...loan, weight_before: body.weight_before, status: 'borrowed' })
+  let onGetBottle = async () => bottle
   const route = { query: {} }
   const f = loadComponent('ChemicalLoanWorkflow', {
-    'vue-router': { useRoute: () => route, useRouter: () => ({ push: async () => {}, replace: async () => {} }) },
+    'vue-router': { useRoute: () => route, useRouter: () => ({ push: async () => {}, replace: async target => navigations.push(target) }) },
     'element-plus': { ElMessage: { warning: msg => warnings.push(msg), success() {} } },
-    '@/components/StockIdentityGate.vue': {}, '@/components/LabelRecognition.vue': {}, '@/components/BalanceReader.vue': {},
+    '@/components/StockIdentityGate.vue': {}, '@/components/BottleQrCapture.vue': {}, '@/components/BalanceReader.vue': {},
     '@/utils/stockDraft': { useStockDraft: options => {
       draftOptions = options
       if (saved && options.persist) options.restore(saved)
       return { cancel: async () => { options.reset(); return true }, canceling: Vue.ref(false) }
     } },
     '@/utils/labelCapture': { newRequestId: () => `request-${++serial}` },
-    '@/api/chemical': { getChemical: async () => chemical },
-    '@/api/bottle': { getBottle: async () => bottle, getChemicalBottles: async () => [bottle] },
+    '@/api/bottle': { getBottle: code => onGetBottle(code) },
     '@/api/stock': {
-      getChemicalLoans: async (_, verification) => {
-        loanChecks.push(verification)
-        return { items: [loan], total: 1 }
+      getChemicalLoans: async (params, verification) => {
+        loanChecks.push([params, verification])
+        const items = params.bottle_no === loan.bottle_no ? [loan] : []
+        return { items, total: items.length }
       },
       borrowChemical: async body => { calls.push(['borrow', body]); return onBorrow(body) },
       returnChemical: async body => { calls.push(['return', body]); return { ...loan, quantity: 600 - body.weight_after, status: 'returned', is_empty: body.is_empty } }
@@ -52,7 +52,14 @@ function workflow(mode, saved = null, userInfo = null, isTerminal = false) {
     '@/store/user': { useUserStore: () => ({ userInfo, isTerminal, isStudent: isTerminal || userInfo?.role === 'student', logout() {} }) },
     '@/utils/format': { formatDateTime: value => value, formatWeight: value => value }
   }, { mode })
-  return { ...f, calls, loanChecks, warnings, chemical, bottle, loan, route, options: () => draftOptions, borrowApi: fn => { onBorrow = fn } }
+  return { ...f, calls, loanChecks, warnings, navigations, bottle, loan, route, options: () => draftOptions,
+    borrowApi: fn => { onBorrow = fn }, bottleApi: fn => { onGetBottle = fn } }
+}
+
+async function scanAndWeigh(f) {
+  await f.state.lookupBottle(f.bottle.bottle_no)
+  f.state.nextStep()
+  assert.equal(f.state.currentStep.value, 1)
 }
 
 test('an inventory operation requires its own face verification even in a verified login', () => {
@@ -75,13 +82,11 @@ test('an inventory operation requires its own face verification even in a verifi
 
 test('borrow finishes after the first weighing; return later resumes from the server loan', async () => {
   const borrow = workflow('borrow')
-  borrow.state.acceptChemical(borrow.chemical)
-  await borrow.state.nextStep(); assert.equal(borrow.state.currentStep.value, 1)
-  await borrow.state.nextStep(); assert.equal(borrow.state.currentStep.value, 2)
+  await scanAndWeigh(borrow)
   borrow.state.form.weight = 600
   borrow.state.operationVerification.value = 'verified'
   await borrow.state.submit()
-  assert.equal(borrow.state.currentStep.value, 3)
+  assert.equal(borrow.state.currentStep.value, 2)
   assert.equal(borrow.state.operationVerification.value, null)
   assert.equal(borrow.options().finished(), true)
   assert.equal(borrow.calls[0][0], 'borrow')
@@ -92,18 +97,17 @@ test('borrow finishes after the first weighing; return later resumes from the se
   borrow.dispose()
 
   const returned = workflow('return')
-  returned.state.acceptChemical(returned.chemical)
-  await returned.state.nextStep(); await returned.state.nextStep()
+  await scanAndWeigh(returned)
   returned.state.form.weight = 580
   assert.equal(returned.state.usage.value, 20)
   await returned.state.submit()
-  assert.equal(returned.state.currentStep.value, 3)
+  assert.equal(returned.state.currentStep.value, 2)
   assert.deepEqual(returned.calls[0], ['return', { loan_id: 20, weight_after: 580, is_empty: false, note: null }])
   returned.dispose()
 })
 
 test('a terminal return uses the current face proof and clears all student state for the next operation', async () => {
-  const saved = { form: { chemical_id: 1 }, currentStep: 2, selectedLoan: { id: 20, borrower_id: 2 } }
+  const saved = { currentStep: 1, selection: { id: 20, borrower_id: 2, bottle_no: 'B10' } }
   const f = workflow('return', saved, null, true)
   try {
     await f.mount()
@@ -111,42 +115,44 @@ test('a terminal return uses the current face proof and clears all student state
     assert.equal(f.state.currentStep.value, 0)
     assert.deepEqual(f.loanChecks, [])
     f.state.acceptVerification('student-a-proof', '学生甲')
-    f.state.acceptChemical(f.chemical)
-    await f.state.nextStep()
-    assert.deepEqual(f.loanChecks, ['student-a-proof'])
+    f.route.name = 'Return'
+    f.route.query = { chemical_id: 1, loan_id: 20, bottle_no: 'B10' }
+    await scanAndWeigh(f)
+    assert.deepEqual(f.loanChecks, [[{ bottle_no: 'B10', active_only: true, size: 1 }, 'student-a-proof']])
     assert.equal(f.state.operatorName.value, '学生甲')
-    await f.state.nextStep()
     f.state.form.weight = 580
     await f.state.submit()
     await f.state.startNextOperation()
     assert.equal(f.state.operationVerification.value, null)
     assert.equal(f.state.operatorName.value, '')
-    assert.equal(f.state.selectedLoan.value, null)
+    assert.equal(f.state.selection.value, null)
+    assert.equal(f.state.manualEntryOpen.value, false)
+    assert.equal(f.state.manualBottleNo.value, '')
     assert.equal(f.state.result.value, null)
     assert.equal(f.state.currentStep.value, 0)
+    assert.deepEqual(f.navigations, [{ name: 'Return' }])
   } finally { f.dispose() }
 })
 
 test('invalid weights and stale scale readings do not submit; unchanged and empty bottles can return', async () => {
-  const f = workflow('return'); f.state.acceptChemical(f.chemical)
-  await f.state.nextStep(); await f.state.nextStep()
+  const f = workflow('return'); await scanAndWeigh(f)
   for (const value of [null, 601, 99]) { f.state.form.weight = value; await f.state.submit() }
   assert.equal(f.calls.length, 0)
   f.state.form.weight = 600; f.state.balanceRef.value = { canProceed: () => false }
   await f.state.submit(); assert.equal(f.calls.length, 0)
   f.state.balanceRef.value = { canProceed: () => true }
   await f.state.submit(); assert.equal(f.calls[0][1].weight_after, 600)
-  f.state.selectBottle(f.loan); f.state.form.weight = 100; f.state.form.is_empty = true
+  await f.state.startNextOperation(); await scanAndWeigh(f)
+  f.state.form.weight = 100; f.state.form.is_empty = true
   await f.state.submit(); assert.equal(f.calls[1][1].is_empty, true)
   f.dispose()
 })
 
 test('retry preserves request identity, double click submits once, and refresh restores the draft', async () => {
-  const f = workflow('borrow'); f.state.acceptChemical(f.chemical)
-  await f.state.nextStep(); await f.state.nextStep(); f.state.form.weight = 600
+  const f = workflow('borrow'); await scanAndWeigh(f); f.state.form.weight = 600
   f.borrowApi(async () => { throw Error('response lost') })
   await f.state.submit()
-  assert.equal(f.state.currentStep.value, 2)
+  assert.equal(f.state.currentStep.value, 1)
   const saved = f.options().snapshot()
   const restored = workflow('borrow', saved)
   assert.equal(restored.state.restoredDraft.value, true)
@@ -156,55 +162,125 @@ test('retry preserves request identity, double click submits once, and refresh r
   const pending = restored.state.submit(); await restored.state.submit()
   assert.equal(restored.calls.length, 1)
   finish({ ...restored.loan, status: 'borrowed' }); await pending
-  assert.equal(restored.state.currentStep.value, 3)
+  assert.equal(restored.state.currentStep.value, 2)
   f.dispose(); restored.dispose()
 })
 
-test('scanning a different bottle clears the previous selection and weight', async () => {
-  const f = workflow('return'); f.state.acceptChemical(f.chemical); await f.state.nextStep()
-  f.state.form.weight = 580; f.state.form.bottle_no = 'another'; f.state.scanChanged()
-  assert.equal(f.state.selectedBottle.value, null); assert.equal(f.state.selectedLoan.value, null)
-  await f.state.locateBottle(); await f.state.nextStep()
-  assert.equal(f.state.currentStep.value, 1)
-  f.dispose()
+test('choosing another bottle clears the weighing and cancel ignores an in-flight lookup', async () => {
+  const f = workflow('borrow')
+  try {
+    await scanAndWeigh(f)
+    f.state.form.weight = 600
+    f.state.previous()
+    f.state.clearSelection()
+    assert.equal(f.state.selection.value, null)
+    assert.equal(f.state.form.weight, null)
+
+    let completeLookup
+    f.bottleApi(() => new Promise(resolve => { completeLookup = resolve }))
+    const lookup = f.state.lookupBottle('B10')
+    await f.state.cancelOperation()
+    completeLookup(f.bottle)
+    await lookup
+    assert.equal(f.state.selection.value, null)
+    assert.equal(f.state.lookupPending.value, false)
+  } finally { f.dispose() }
 })
 
-test('decoded school QR selects the exact bottle in both loan workflows', async () => {
+test('the scanned bottle can proceed to weighing without re-entering its number', async () => {
   const bottleNo = '0123456789abcdef01234567'
   for (const mode of ['borrow', 'return']) {
     const f = workflow(mode)
     try {
       f.bottle.bottle_no = bottleNo
       f.loan.bottle_no = bottleNo
-      f.state.acceptChemical(f.chemical)
-      await f.state.nextStep()
-      await f.state.selectScannedBottle(bottleNo)
-      assert.equal(f.state.form.bottle_no, bottleNo)
-      assert.equal(f.state.selectedBottle.value.id, f.bottle.id)
-      if (mode === 'return') assert.equal(f.state.selectedLoan.value.id, f.loan.id)
+      f.state.nextStep()
+      assert.equal(f.state.currentStep.value, 0)
+
+      await f.state.lookupBottle(bottleNo)
+      assert.equal(f.state.selection.value.id, mode === 'borrow' ? f.bottle.id : f.loan.id)
+      assert.equal(f.state.selection.value.chemical_name, '试剂')
+      assert.equal(f.state.selection.value.cas_no, '67-66-3')
+      assert.equal(f.state.selection.value.bottle_no, bottleNo)
+      assert.equal(f.state.manualEntryOpen.value, false)
+      assert.equal(f.state.manualBottleNo.value, '')
+      f.state.nextStep()
+      assert.equal(f.state.currentStep.value, 1)
     } finally { f.dispose() }
   }
 })
 
+test('the manual fallback finds a registered bottle without a QR code and permits retry', async () => {
+  for (const mode of ['borrow', 'return']) {
+    const f = workflow(mode)
+    try {
+      assert.equal(f.state.manualEntryOpen.value, false)
+      f.state.openManualEntry()
+      assert.equal(f.state.manualEntryOpen.value, true)
+      await f.state.lookupBottle(f.state.manualBottleNo.value)
+      assert.equal(f.state.selection.value, null)
+      f.state.manualBottleNo.value = 'missing'
+      await f.state.lookupBottle(f.state.manualBottleNo.value)
+      assert.equal(f.state.manualEntryOpen.value, true)
+      assert.equal(f.state.selection.value, null)
+
+      f.state.manualBottleNo.value = ' B10 '
+      await f.state.lookupBottle(f.state.manualBottleNo.value)
+      assert.equal(f.state.manualEntryOpen.value, false)
+      assert.equal(f.state.selection.value.bottle_no, 'B10')
+      f.state.nextStep()
+      assert.equal(f.state.currentStep.value, 1)
+    } finally { f.dispose() }
+  }
+})
+
+test('an unavailable bottle or a different pending return cannot be selected', async () => {
+  const borrow = workflow('borrow'), returned = workflow('return')
+  try {
+    await borrow.state.lookupBottle('different-code')
+    assert.equal(borrow.state.selection.value, null)
+    borrow.bottle.status = 'borrowed'
+    await borrow.state.lookupBottle('B10')
+    assert.equal(borrow.state.selection.value, null)
+
+    await returned.state.lookupBottle('no-loan')
+    assert.equal(returned.state.selection.value, null)
+    returned.route.query = { chemical_id: 1, loan_id: 19, bottle_no: 'B10' }
+    await returned.state.lookupBottle('B10')
+    assert.equal(returned.state.selection.value, null)
+    assert.match(returned.warnings.at(-1), /所选待归还记录/)
+  } finally { borrow.dispose(); returned.dispose() }
+})
+
 test('a student cannot restore another student’s return draft or result', () => {
-  const draft = { form: { chemical_id: 1 }, currentStep: 2, selectedLoan: { id: 20, borrower_id: 2 } }
-  const completed = { form: { chemical_id: 1 }, currentStep: 3, result: { id: 20, borrower_id: 2 } }
+  const draft = { form: { manual_bottle_no: 'B10' }, currentStep: 1, selection: { id: 20, borrower_id: 2, bottle_no: 'B10' } }
+  const completed = { currentStep: 2, result: { id: 20, borrower_id: 2 } }
   for (const saved of [draft, completed]) {
     const otherStudent = workflow('return', saved, { id: 1, role: 'student' })
     const borrower = workflow('return', saved, { id: 2, role: 'student' })
     const teacher = workflow('return', saved, { id: 3, role: 'teacher' })
     try {
       assert.equal(otherStudent.state.currentStep.value, 0)
-      assert.equal(otherStudent.state.selectedLoan.value, null)
+      assert.equal(otherStudent.state.selection.value, null)
       assert.equal(otherStudent.state.result.value, null)
       assert.equal(borrower.state.currentStep.value, saved.currentStep)
       assert.equal(teacher.state.currentStep.value, saved.currentStep)
+      assert.equal('manual_bottle_no' in borrower.state.form, false)
     } finally {
       otherStudent.dispose()
       borrower.dispose()
       teacher.dispose()
     }
   }
+})
+
+test('an unfinished draft from the old workflow starts at the scan step', () => {
+  const f = workflow('borrow', { form: { bottle_no: 'B10', weight: 600 }, currentStep: 2, selectedBottle: { bottle_no: 'B10' } })
+  try {
+    assert.equal(f.state.currentStep.value, 0)
+    assert.equal(f.state.selection.value, null)
+    assert.equal(f.state.form.weight, null)
+  } finally { f.dispose() }
 })
 
 test('dashboard previews five loans, expands with pagination, and resets to the first page on collapse', async () => {

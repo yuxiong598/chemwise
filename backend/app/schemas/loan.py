@@ -25,6 +25,7 @@ class LoanOut(BaseModel):
     id: int
     chemical_id: int
     chemical_name: str
+    cas_no: str | None = None
     specification: str | None
     purity: str | None
     bottle_id: int

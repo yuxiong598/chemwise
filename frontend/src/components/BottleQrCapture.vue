@@ -16,7 +16,7 @@ import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { decodeBottleQr } from '@/api/bottle'
 import { cameraErrorMessage, captureFrame, stopStream } from '@/utils/labelCapture'
 
-defineProps({ disabled: Boolean })
+const props = defineProps({ disabled: Boolean, fallback: { type: String, default: '扫码枪' } })
 const emit = defineEmits(['decoded'])
 const open = ref(false), ready = ref(false), busy = ref(false), error = ref(''), video = ref(null)
 let stream, controller, session = 0
@@ -38,7 +38,7 @@ async function start() {
   error.value = ''
   const version = ++session
   if (!navigator.mediaDevices?.getUserMedia) {
-    error.value = '摄像头需通过 HTTPS 或 localhost 使用。也可以用扫码枪或手输瓶号。'
+    error.value = `摄像头需通过 HTTPS 或 localhost 使用。也可以使用${props.fallback}。`
     return
   }
   try {
@@ -60,7 +60,7 @@ async function start() {
     stopStream(stream)
     stream = null
     ready.value = false
-    error.value = cameraErrorMessage(err, '扫码枪或手输瓶号')
+    error.value = cameraErrorMessage(err, props.fallback)
   }
 }
 
