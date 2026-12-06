@@ -84,7 +84,6 @@
           <div class="result-actions">
             <el-button type="primary" @click="startNextOperation">{{ returning ? '继续归还' : '继续领用' }}</el-button>
             <el-button @click="router.push('/dashboard')">返回首页</el-button>
-            <el-button v-if="!userStore.isTerminal" @click="switchPerson">切换人员</el-button>
           </div>
         </div>
 
@@ -262,12 +261,6 @@ const { cancel: cancelOperation, canceling } = useStockDraft({
 async function startNextOperation() {
   if (!await cancelOperation()) return
   if (Object.keys(route.query).length) await router.replace({ name: route.name })
-}
-async function switchPerson() {
-  const failure = await router.push('/dashboard')
-  if (failure) return
-  userStore.logout()
-  await router.replace('/login')
 }
 onUnmounted(() => { epoch++ })
 </script>

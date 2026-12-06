@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.database import Base
 from app.models import Chemical, ChemicalBottle, ChemicalCategory, User, UserRole, BottleStatus, StockRecord, ChemicalLoan
 from app.schemas.bottle import BottleUpdate
+from app.schemas.chemical import ChemicalCreate
 from app.schemas.loan import BorrowRequest, ReturnRequest
 from app.schemas.stock import StockInRequest, StockOutRequest
 from app.services import loan_service, stock_service, chemical_service, stock_operation
@@ -67,6 +68,24 @@ class LoanTests(unittest.TestCase):
         self.assertNotEqual(first.id, second.id)
         with self.assertRaises(HTTPException) as caught: self.borrow()
         self.assertEqual(caught.exception.status_code, 409)
+
+    def test_inbound_duplicate_variety_has_its_own_message(self):
+        duplicate = ChemicalCreate(
+            chinese_name=self.chemical.chinese_name, cas_no=self.chemical.cas_no,
+            category_id=self.chemical.category_id, unit=self.chemical.unit,
+        )
+        with self.assertRaises(HTTPException) as caught:
+            stock_service.stock_in(self.db, StockInRequest(new_chemical=duplicate, bottle_no='B2', gross_weight=500), self.users[0])
+        self.assertEqual((caught.exception.status_code, caught.exception.detail), (400, '该化学品已入库'))
+
+        with self.assertRaises(HTTPException) as catalog_error:
+            chemical_service.create_chemical(self.db, duplicate)
+        self.assertEqual(catalog_error.exception.detail, '已存在相同 CAS 号、规格、纯度的化学品')
+
+        inbound = stock_service.stock_in(
+            self.db, StockInRequest(chemical_id=self.chemical.id, bottle_no='B2', gross_weight=500), self.users[0]
+        )
+        self.assertEqual(inbound.record.chemical_id, self.chemical.id)
 
     def test_teacher_and_admin_can_return_on_behalf_of_student(self):
         student = next(user for user in self.users if user.role == UserRole.STUDENT)

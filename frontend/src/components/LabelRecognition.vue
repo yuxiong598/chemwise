@@ -39,20 +39,6 @@
       </div>
       <p v-if="job?.parsed_result?.warning" class="tip">{{ job.parsed_result.warning }}</p>
       <el-form label-width="110px" :disabled="confirming || submitting" @submit.prevent>
-        <el-form-item label="名称" required><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对完整中文名或英文名" @input="nameChanged" /></el-form-item>
-        <el-form-item v-if="catalogName" label="名录匹配">
-          <el-space v-if="catalogMatches?.length" wrap>
-            <el-tag v-for="name in catalogMatches" :key="name" type="warning">{{ name }}</el-tag>
-          </el-space>
-          <el-space v-else-if="catalogError" wrap>
-            <span role="status">{{ catalogError }}</span>
-            <el-button link type="primary" @click="lookupCatalog()">重试</el-button>
-          </el-space>
-          <span v-else role="status">{{ catalogMatches === null ? '正在查询本地名录…' : '当前本地名录未命中' }}</span>
-        </el-form-item>
-        <el-form-item :label="manualMode ? 'CAS 号（选填）' : 'CAS 建议/修正'"><el-input v-model.trim="review.cas_no" :disabled="!manualMode && !correcting" maxlength="30" placeholder="不确定可留空" @input="casChanged" /></el-form-item>
-        <el-form-item v-if="review.cas_no" label="CAS 核对"><el-checkbox v-model="review.cas_reviewed">我已人工核对该 CAS 号，确认用于当前名称</el-checkbox></el-form-item>
-        <ChemicalPropertyFields v-model:specification="review.specification" v-model:purity="review.purity" specification-label="规格（人工）" purity-label="纯度（人工）" />
         <el-form-item label="品种处理">
           <el-radio-group v-model="matchMode"><el-radio value="existing">匹配已有品种</el-radio><el-radio v-if="allowCreate" value="new">新建品种</el-radio></el-radio-group>
         </el-form-item>
@@ -66,7 +52,21 @@
           <p v-if="candidateError" class="search-error" role="alert">{{ candidateError }}</p>
           <p v-else-if="candidateTotal > 100" class="tip">找到 {{ candidateTotal }} 个品种，当前显示前 100 个，请输入更具体的关键词。</p>
         </el-form-item>
-        <template v-else>
+        <el-form-item label="名称" required><el-input ref="nameInput" v-model.trim="review.chinese_name" :disabled="!manualMode && !correcting" maxlength="100" placeholder="输入或核对完整中文名或英文名" @input="nameChanged" /></el-form-item>
+        <el-form-item v-if="catalogName" label="名录匹配">
+          <el-space v-if="catalogMatches?.length" wrap>
+            <el-tag v-for="name in catalogMatches" :key="name" type="warning">{{ name }}</el-tag>
+          </el-space>
+          <el-space v-else-if="catalogError" wrap>
+            <span role="status">{{ catalogError }}</span>
+            <el-button link type="primary" @click="lookupCatalog()">重试</el-button>
+          </el-space>
+          <span v-else role="status">{{ catalogMatches === null ? '正在查询本地名录…' : '当前本地名录未命中' }}</span>
+        </el-form-item>
+        <el-form-item :label="manualMode ? 'CAS 号（选填）' : 'CAS 建议/修正'"><el-input v-model.trim="review.cas_no" :disabled="!manualMode && !correcting" maxlength="30" placeholder="不确定可留空" @input="casChanged" /></el-form-item>
+        <el-form-item v-if="review.cas_no" label="CAS 核对"><el-checkbox v-model="review.cas_reviewed">我已人工核对该 CAS 号，确认用于当前名称</el-checkbox></el-form-item>
+        <template v-if="allowCreate && matchMode === 'new'">
+          <ChemicalPropertyFields v-model:specification="review.specification" v-model:purity="review.purity" specification-label="规格（人工）" purity-label="纯度（人工）" />
           <el-form-item label="分类" required><el-select v-model="categoryId" style="width: 100%"><el-option v-for="item in categories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
           <el-form-item label="危险/管控分类"><el-select v-model="hazardCategoryIds" multiple clearable filterable placeholder="可手工补充分类" style="width: 100%"><el-option v-for="item in hazardCategories" :key="item.id" :value="item.id" :label="item.name" /></el-select></el-form-item>
           <el-form-item label="最低带瓶库存"><el-input-number v-model="minStock" :min="0" :max="999999" :precision="2" /><span class="tip">g</span></el-form-item>
@@ -74,7 +74,7 @@
         <el-form-item><el-button type="success" :loading="confirming" :disabled="submitting || candidateLoading || manualConfirmed" @click="confirmInformation">{{ manualConfirmed ? '已确认' : '确认信息' }}</el-button></el-form-item>
       </el-form>
     </template>
-    <el-alert v-if="(job?.status === 'confirmed' || manualConfirmed) && props.initialChemical && !chemicalReviewError(review, props.initialChemical)" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
+    <el-alert v-if="(job?.status === 'confirmed' || manualConfirmed) && props.initialChemical && !chemicalReviewError(activeReview, props.initialChemical)" title="信息已确认，已选中对应化学品，可以继续称重或选瓶。" type="success" :closable="false" show-icon />
   </div>
 </template>
 
@@ -106,6 +106,7 @@ const hazardCategories = ref([]), hazardCategoryIds = ref([])
 const catalogMatches = ref(null), catalogError = ref('')
 const candidateError = ref(''), candidateTotal = ref(0)
 const review = reactive({ chinese_name: '', cas_no: '', specification: '', purity: '', cas_source: 'none', cas_reviewed: false })
+const activeReview = computed(() => matchMode.value === 'new' ? review : { ...review, specification: '', purity: '' })
 const busy = computed(() => initializing.value || submitting.value || confirming.value || ['queued', 'processing'].includes(job.value?.status))
 const showReview = computed(() => manualMode.value || ['pending', 'failed'].includes(job.value?.status))
 const catalogName = computed(() => showReview.value ? review.chinese_name.trim() : '')
@@ -196,7 +197,7 @@ function resetWork() {
 function nameChanged() {
   invalidateManualConfirmation()
   review.cas_no = ''; review.cas_source = 'none'; review.cas_reviewed = false
-  chemicalId.value = null; candidates.value = []; candidateRequest++; candidateLoading.value = false; candidateError.value = ''; candidateTotal.value = 0
+  candidates.value = []; candidateRequest++; candidateLoading.value = false; candidateError.value = ''; candidateTotal.value = 0
 }
 function casChanged() { invalidateManualConfirmation(); review.cas_source = review.cas_no ? 'manual' : 'none'; review.cas_reviewed = false }
 function loadReview() {
@@ -345,7 +346,7 @@ function returnToRecognition() {
 async function confirmInformation() {
   if (confirming.value || submitting.value || candidateLoading.value || (manualMode.value && manualConfirmed.value)) return
   for (const field of ['specification', 'purity']) {
-    const validationError = propertyError(field, review[field])
+    const validationError = propertyError(field, activeReview.value[field])
     if (validationError) { ElMessage.warning(validationError); return }
   }
   if (!review.chinese_name.trim() || (review.cas_no && !review.cas_reviewed)) { ElMessage.warning('请填写名称，并核对 CAS 号或将其清空'); return }
@@ -356,7 +357,7 @@ async function confirmInformation() {
     let chemical
     if (matchMode.value === 'existing') {
       chemical = await getChemical(chemicalId.value)
-      const mismatch = chemicalReviewError(review, chemical)
+      const mismatch = chemicalReviewError(activeReview.value, chemical)
       if (mismatch) { error.value = mismatch; return }
     }
     if (matchMode.value === 'new') {
@@ -376,7 +377,7 @@ async function confirmInformation() {
     } else {
       if (!job.value || !['pending', 'failed'].includes(job.value.status)) return
       const data = await confirmOcr(job.value.id, {
-        review: { ...review, cas_no: review.cas_no || null, specification: review.specification || null, purity: review.purity || null, cas_source: review.cas_no ? review.cas_source : 'none' },
+        review: { ...activeReview.value, cas_no: review.cas_no || null, specification: null, purity: null, cas_source: review.cas_no ? review.cas_source : 'none' },
         chemical_id: matchMode.value === 'existing' ? chemicalId.value : null,
         category_id: matchMode.value === 'new' ? categoryId.value : null,
         min_stock: matchMode.value === 'new' ? minStock.value : 0
@@ -420,7 +421,7 @@ function reselect() { useManual() }
 
 defineExpose({
   canProceed: () => !initializing.value && !submitting.value && !confirming.value && !cameraOpen.value && !cameraStarting.value && !!props.initialChemical
-    && ((!manualMode.value && !job.value) || !chemicalReviewError(review, props.initialChemical)),
+    && ((!manualMode.value && !job.value) || !chemicalReviewError(activeReview.value, props.initialChemical)),
   cancel, clearLocal, reselect,
   isConfirming: () => confirming.value,
   hasWork: () => !!(imageData.value || job.value || manualMode.value || cameraOpen.value || submitting.value)
@@ -472,7 +473,7 @@ async function initializeRecognition(restore = true) {
         // Preserve manual corrections when refreshing an already completed OCR job.
       }
       if (props.initialChemical && (manualConfirmed.value || job.value?.status === 'confirmed')) {
-        const mismatch = chemicalReviewError(review, props.initialChemical)
+        const mismatch = chemicalReviewError(activeReview.value, props.initialChemical)
         if (mismatch) { manualConfirmed.value = false; error.value = mismatch; emit('clear') }
       }
     }

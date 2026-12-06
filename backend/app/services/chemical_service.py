@@ -73,6 +73,8 @@ def _check_duplicate(
     specification: str | None,
     purity: str | None,
     exclude_id: int | None = None,
+    *,
+    duplicate_message: str = "已存在相同 CAS 号、规格、纯度的化学品",
 ) -> None:
     """未删除记录中「CAS 号 + 规格 + 纯度」不可重复；没有 CAS 号时不校验"""
     if not cas_no:
@@ -80,7 +82,7 @@ def _check_duplicate(
     if chemical_crud.exists_duplicate(
         db, cas_no=cas_no, specification=specification, purity=purity, exclude_id=exclude_id
     ):
-        raise _bad_request("已存在相同 CAS 号、规格、纯度的化学品")
+        raise _bad_request(duplicate_message)
 
 
 def list_chemicals(

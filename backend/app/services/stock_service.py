@@ -173,7 +173,9 @@ def stock_in(
             chemical_service.get_category_or_404(db, data.category_id)
             if data.cas_no and not valid_cas(data.cas_no):
                 raise _bad_request("请核对 CAS 号格式和校验位")
-            chemical_service._check_duplicate(db, data.cas_no, data.specification, data.purity)
+            chemical_service._check_duplicate(
+                db, data.cas_no, data.specification, data.purity, duplicate_message="该化学品已入库"
+            )
             chemical = Chemical(**chemical_service.chemical_create_data(db, data), stock=Decimal("0"))
             db.add(chemical)
             db.flush()

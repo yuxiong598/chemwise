@@ -49,7 +49,7 @@ function workflow(mode, saved = null, userInfo = null, isTerminal = false) {
       borrowChemical: async body => { calls.push(['borrow', body]); return onBorrow(body) },
       returnChemical: async body => { calls.push(['return', body]); return { ...loan, quantity: 600 - body.weight_after, status: 'returned', is_empty: body.is_empty } }
     },
-    '@/store/user': { useUserStore: () => ({ userInfo, isTerminal, isStudent: isTerminal || userInfo?.role === 'student', logout() {} }) },
+    '@/store/user': { useUserStore: () => ({ userInfo, isTerminal, isStudent: isTerminal || userInfo?.role === 'student' }) },
     '@/utils/format': { formatDateTime: value => value, formatWeight: value => value }
   }, { mode })
   return { ...f, calls, loanChecks, warnings, navigations, bottle, loan, route, options: () => draftOptions,

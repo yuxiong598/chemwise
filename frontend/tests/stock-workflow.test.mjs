@@ -80,6 +80,8 @@ test('inbound and outbound search the select by keyword and retain the picked va
     await f.state.searchCandidates('') // Element select clears its query after a pick.
     assert.equal(f.state.chemicalId.value, 8)
     f.state.review.chinese_name = result.chinese_name
+    f.state.nameChanged()
+    assert.equal(f.state.chemicalId.value, 8)
     await f.state.confirmInformation()
     assert.equal(f.props.initialChemical.id, 8); assert.equal(f.exposed.canProceed(), true)
     f.dispose()
@@ -116,17 +118,28 @@ test('inbound, borrow and return reject mismatched names even when CAS is empty'
   }
 })
 
-test('OCR matching validates the name before requesting confirmation', async () => {
+test('OCR matching validates the name and ignores hidden new-variety fields', async () => {
   const f = recognition(); await f.mount()
-  let confirmations = 0
-  f.apis.confirmOcr = async () => { confirmations++; return { status: 'confirmed', confirmed_result: { chemical: { id: 3, chinese_name: '乙醇' } } } }
+  const confirmations = []
+  f.apis.confirmOcr = async (_, body) => {
+    confirmations.push(body)
+    return { status: 'confirmed', confirmed_result: { chemical: { id: 3, chinese_name: '乙醇' } } }
+  }
   f.state.job.value = { id: 9, status: 'pending' }
   f.state.chemicalId.value = 3; f.state.review.chinese_name = '酚酞'
   await f.state.confirmInformation()
-  assert.equal(confirmations, 0); assert.equal(f.exposed.canProceed(), false)
+  assert.equal(confirmations.length, 0); assert.equal(f.exposed.canProceed(), false)
+  f.state.matchMode.value = 'new'
+  f.state.review.specification = '250mL'
+  f.state.review.purity = '101%'
+  f.state.matchMode.value = 'existing'
   f.state.review.chinese_name = '乙醇'
   await f.state.confirmInformation()
-  assert.equal(confirmations, 1); assert.equal(f.exposed.canProceed(), true)
+  assert.equal(confirmations.length, 1); assert.equal(f.exposed.canProceed(), true)
+  assert.equal(confirmations[0].review.specification, null)
+  assert.equal(confirmations[0].review.purity, null)
+  assert.equal(f.state.review.specification, '250mL')
+  assert.equal(f.state.review.purity, '101%')
   f.dispose()
 })
 
