@@ -10,6 +10,7 @@ from app.crud import chemical_category as category_crud
 from app.models.chemical import Chemical
 from app.models.chemical_category import ChemicalCategory
 from app.models.chemical_bottle import ChemicalBottle, BottleStatus
+from app.models.laboratory_stock import LaboratoryStock
 from app.schemas.chemical import (
     ChemicalCreate,
     ChemicalOut,
@@ -120,8 +121,8 @@ def get_chemical_in_scope(db: Session, chemical_id: int, laboratory_id: int | No
     chemical = get_chemical_or_404(db, chemical_id)
     if laboratory_id is None:
         return ChemicalOut.model_validate(chemical)
-    stock = db.scalar(select(chemical_crud.laboratory_stock(laboratory_id)).where(Chemical.id == chemical_id))
-    return chemical_with_stock(chemical, stock)
+    summary = db.get(LaboratoryStock, (laboratory_id, chemical_id))
+    return chemical_with_stock(chemical, summary.stock if summary is not None else 0)
 
 
 def create_chemical(db: Session, body: ChemicalCreate) -> Chemical:

@@ -13,7 +13,7 @@ from app.models.chemical_loan import ChemicalLoan
 from app.models.stock_record import StockRecord, StockRecordType
 from app.models.user import User, UserRole
 from app.schemas.loan import BorrowRequest, LoanOut, LoanPage, PendingLaboratoryLoanPage, ReturnRequest
-from app.services.stock_service import stock_for_write
+from app.services.laboratory_stock_service import change_stock, lock_laboratory_stock
 
 
 def _query():
@@ -172,7 +172,8 @@ def return_loan(
             quantity = loan.weight_before - body.weight_after
             loss = bottle.current_weight - loan.weight_before
             residual = body.weight_after if is_empty else Decimal('0')
-            before_stock = stock_for_write(db, chemical, laboratory_id)
+            summary = lock_laboratory_stock(db, chemical.id, bottle.laboratory_id)
+            before_stock = summary.stock if laboratory_id is not None and summary is not None else chemical.stock
             after_stock = before_stock - quantity - loss - residual
             if after_stock < 0:
                 raise HTTPException(400, "库存对账异常，请联系管理员按瓶重算库存")
@@ -185,7 +186,7 @@ def return_loan(
             db.flush()
             bottle.current_weight = body.weight_after
             bottle.status = BottleStatus.EMPTY if is_empty else BottleStatus.IN_STOCK
-            chemical.stock += after_stock - before_stock
+            change_stock(chemical, summary, after_stock - before_stock)
             loan.active_bottle_id = None
             loan.weight_after = body.weight_after
             loan.is_empty = is_empty

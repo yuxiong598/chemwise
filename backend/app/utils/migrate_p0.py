@@ -8,6 +8,7 @@ from sqlalchemy import inspect, text
 
 from app.core.database import SessionLocal, engine
 from app.services import stock_service
+from app.utils.init_db import create_tables
 
 
 def _has_column(inspector, table: str, column: str) -> bool:
@@ -51,6 +52,7 @@ def migrate() -> None:
         print("[migrate_p0] 列已存在，跳过 DDL")
 
     # 库存语义已改为带瓶毛重，统一按在库瓶重算一次
+    create_tables()
     db = SessionLocal()
     try:
         result = stock_service.recalc_all_stocks(db)

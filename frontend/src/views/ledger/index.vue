@@ -71,16 +71,13 @@
                 show-icon
               >
                 <template #title>
-                  <span v-if="userStore.activeLaboratory">
-                    当前实验室按瓶汇总 {{ formatWeight(stockCheckMap[row.id].stock_bottles) }}
-                  </span>
-                  <span v-else>
-                    库存对账：缓存 {{ formatWeight(stockCheckMap[row.id].stock_cached) }}
+                  <span>
+                    {{ userStore.activeLaboratory ? '实验室库存对账' : '库存对账' }}：汇总 {{ formatWeight(stockCheckMap[row.id].stock_cached) }}
                     / 按瓶汇总 {{ formatWeight(stockCheckMap[row.id].stock_bottles) }}
                     / 差异 {{ signedWeight(stockCheckMap[row.id].diff) }}
                   </span>
                   <el-button
-                    v-if="!userStore.activeLaboratory && userStore.isAdmin && Math.abs(stockCheckMap[row.id].diff) >= 0.0001"
+                    v-if="userStore.isAdmin && Math.abs(stockCheckMap[row.id].diff) >= 0.0001"
                     link
                     type="primary"
                     :loading="recalcLoading[row.id]"

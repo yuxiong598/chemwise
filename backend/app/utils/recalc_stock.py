@@ -4,9 +4,11 @@
 """
 from app.core.database import SessionLocal
 from app.services import stock_service
+from app.utils.init_db import create_tables
 
 
 def recalc_all() -> None:
+    create_tables()
     db = SessionLocal()
     try:
         result = stock_service.recalc_all_stocks(db)

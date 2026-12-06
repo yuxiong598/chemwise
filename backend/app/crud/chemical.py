@@ -2,23 +2,11 @@
 化学品表的数据库读写操作（只做增删改查，不含业务判断）
 除 count_by_category 外，查询都会自动排除已软删除的记录
 """
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.chemical import Chemical
-from app.models.chemical_bottle import BottleStatus, ChemicalBottle
-
-
-def laboratory_stock(laboratory_id: int):
-    return (
-        select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0))
-        .where(
-            ChemicalBottle.chemical_id == Chemical.id, ChemicalBottle.laboratory_id == laboratory_id,
-            ChemicalBottle.is_deleted.is_(False),
-            ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
-        )
-        .correlate(Chemical).scalar_subquery()
-    )
+from app.models.laboratory_stock import LaboratoryStock
 
 
 def get_chemical(db: Session, chemical_id: int) -> Chemical | None:
@@ -70,21 +58,25 @@ def list_chemicals(
         # 多选筛选按“任一命中”，使用 EXISTS，避免多标签导致分页结果重复。
         from app.models.hazard_category import HazardCategory
         conditions.append(Chemical.hazard_categories.any(HazardCategory.id.in_(hazard_category_ids)))
-    stock = Chemical.stock if laboratory_id is None else laboratory_stock(laboratory_id)
-    if laboratory_id is not None and inventory_only:
-        conditions.append(Chemical.bottles.any(
-            (ChemicalBottle.laboratory_id == laboratory_id) & ChemicalBottle.is_deleted.is_(False)
-        ))
+    base = select(Chemical)
+    stock = Chemical.stock
+    if laboratory_id is not None:
+        base = base.join(LaboratoryStock, and_(
+            LaboratoryStock.laboratory_id == laboratory_id, LaboratoryStock.chemical_id == Chemical.id,
+        ), isouter=not inventory_only)
+        stock = func.coalesce(LaboratoryStock.stock, 0)
+        if inventory_only:
+            conditions.append(LaboratoryStock.bottle_count > 0)
     if low_stock is True:
         conditions.append(stock < Chemical.min_stock)
     elif low_stock is False:
         conditions.append(stock >= Chemical.min_stock)
 
-    total = db.scalar(select(func.count()).select_from(Chemical).where(*conditions))
+    base = base.where(*conditions)
+    total = db.scalar(base.with_only_columns(func.count(), maintain_column_froms=True))
     stmt = (
-        select(Chemical, stock.label("visible_stock"))
+        base.add_columns(stock.label("visible_stock"))
         .options(selectinload(Chemical.category))  # 一次性加载分类，避免逐行查询
-        .where(*conditions)
         .order_by(Chemical.id.desc())
         .offset((page - 1) * size)
         .limit(size)

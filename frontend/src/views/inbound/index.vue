@@ -34,7 +34,6 @@
             </el-descriptions-item>
           </el-descriptions>
 
-          <el-empty v-if="!chemicals.length" description="还没有化学品品种，请先去系统管理新增" />
         </el-form>
       </div>
 
@@ -185,15 +184,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StockIdentityGate from '@/components/StockIdentityGate.vue'
 import { useStockDraft } from '@/utils/stockDraft'
 import { newRequestId } from '@/utils/labelCapture'
 import { ElMessage } from 'element-plus'
-import { getChemicals } from '@/api/chemical'
+import { getChemical } from '@/api/chemical'
 import { stockIn } from '@/api/stock'
-import { useUserStore } from '@/store/user'
 import { formatWeight as formatSharedWeight } from '@/utils/format'
 import LabelRecognition from '@/components/LabelRecognition.vue'
 import BalanceReader from '@/components/BalanceReader.vue'
@@ -201,13 +199,12 @@ import BottleQrCapture from '@/components/BottleQrCapture.vue'
 
 const route = useRoute()
 const router = useRouter()
-const userStore = useUserStore()
 const formatWeight = (value) => formatSharedWeight(value, 4)
 
 const steps = ['确认品种', '称重', '读取瓶号', '上架入库', '完成']
 const currentStep = ref(0)
 const submitting = ref(false)
-const chemicals = ref([])
+const selectedChemical = ref(null)
 const result = ref(null)
 const operationVerification = ref(null)
 const bottleInputRef = ref()
@@ -218,6 +215,8 @@ const restoredDraft = ref(false)
 let operationEpoch = 0
 
 function clearRecognized() {
+  operationEpoch++
+  selectedChemical.value = null
   form.chemical_id = null
   form.gross_weight = 0
   form.tare_weight = null
@@ -225,9 +224,7 @@ function clearRecognized() {
   form.purpose = ''
 }
 function acceptRecognized(chemical) {
-  const index = chemicals.value.findIndex((item) => item.id === chemical.id)
-  if (index < 0) chemicals.value.push(chemical)
-  else chemicals.value[index] = chemical
+  selectedChemical.value = chemical
   form.chemical_id = chemical.id
 }
 
@@ -239,10 +236,6 @@ const form = reactive({
   bottle_no: '',
   purpose: ''
 })
-
-const selectedChemical = computed(() =>
-  chemicals.value.find((item) => item.id === form.chemical_id) || null
-)
 
 // 入库量 = 带瓶毛重；皮重不参与库存
 const stockQuantity = computed(() => Number(form.gross_weight) || 0)
@@ -256,25 +249,19 @@ const referenceNetWeight = computed(() => {
 })
 
 
-async function fetchChemicals() {
+async function loadInitialChemical() {
+  if (selectedChemical.value) return
+  const id = Number(form.chemical_id ?? route.query.chemical_id)
+  if (!Number.isSafeInteger(id) || id <= 0) return
   const version = operationEpoch
   try {
-    const first = await getChemicals({ page: 1, size: 100 })
-    let items = first.items || []
-    const pages = Math.ceil((first.total || 0) / 100)
-    for (let page = 2; page <= pages; page += 1) {
-      const data = await getChemicals({ page, size: 100 })
-      items = items.concat(data.items || [])
-    }
-    if (version !== operationEpoch) return
-    chemicals.value = selectedChemical.value?.id === 'draft' ? [...items, selectedChemical.value] : items
-
-    const presetId = Number(route.query.chemical_id)
-    if (!form.chemical_id && presetId && items.some((item) => item.id === presetId)) {
-      form.chemical_id = presetId
+    const chemical = await getChemical(id)
+    if (version === operationEpoch && !selectedChemical.value) acceptRecognized(chemical)
+  } catch {
+    if (version === operationEpoch && !selectedChemical.value && form.chemical_id === id) {
+      clearRecognized()
       currentStep.value = 0
     }
-  } catch {
     // request.js 已提示
   }
 }
@@ -303,7 +290,7 @@ async function nextStep() {
       ElMessage.warning('请先确认识别信息，或点击纯人工输入')
       return
     }
-    if (!form.chemical_id) {
+    if (!selectedChemical.value) {
       ElMessage.warning('请先选择化学品')
       return
     }
@@ -339,7 +326,7 @@ function prevStep() {
 
 async function submitInbound() {
   if (submitting.value) return
-  if (!form.chemical_id || !form.bottle_no) {
+  if (!selectedChemical.value || !form.bottle_no) {
     ElMessage.warning('入库信息不完整')
     return
   }
@@ -381,13 +368,8 @@ function continueSame() {
 }
 
 function resetAll() {
-  operationEpoch++
   restoredDraft.value = false
-  form.chemical_id = null
-  form.gross_weight = 0
-  form.tare_weight = null
-  form.bottle_no = ''
-  form.purpose = ''
+  clearRecognized()
   form.request_id = newRequestId()
   result.value = null
   operationVerification.value = null
@@ -403,12 +385,13 @@ const { cancel: cancelOperation, canceling } = useStockDraft({
     Object.assign(form, data.form)
     currentStep.value = data.currentStep || 0
     result.value = data.result || null
-    if (data.chemical) chemicals.value = [data.chemical]
+    if (data.chemical?.id === form.chemical_id) selectedChemical.value = data.chemical
   },
   reset: () => { resetAll(); automaticWeight.value = false }
 })
 
-onMounted(fetchChemicals)
+onMounted(loadInitialChemical)
+onUnmounted(() => { operationEpoch++ })
 </script>
 
 <style scoped>

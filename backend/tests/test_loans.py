@@ -14,12 +14,15 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.models import Chemical, ChemicalBottle, ChemicalCategory, User, UserRole, BottleStatus, StockRecord, ChemicalLoan
+from app.models.laboratory import Laboratory
+from app.models.laboratory_stock import LaboratoryStock
 from app.schemas.bottle import BottleUpdate
 from app.schemas.chemical import ChemicalCreate
 from app.schemas.loan import BorrowRequest, ReturnRequest
 from app.schemas.stock import StockInRequest, StockOutRequest
 from app.services import loan_service, stock_service, chemical_service, stock_operation
 from app.services.laboratory_service import LaboratoryAccess
+from app.services.laboratory_stock_service import initialize_laboratory_stocks
 from app.api.deps import laboratory_read_access
 from app.api.v1.endpoints.stock import router as stock_router
 from app.core.database import get_db
@@ -54,6 +57,77 @@ class LoanTests(unittest.TestCase):
 
     def finish(self, loan, weight='580', user=None, empty=False):
         return loan_service.return_loan(self.db, ReturnRequest(loan_id=loan.id, weight_after=Decimal(weight), is_empty=empty), user or self.users[0])
+
+    def test_existing_bottles_backfill_laboratory_stocks_and_recalculation_repairs_them(self):
+        first, second = Laboratory(name='A'), Laboratory(name='B')
+        self.db.add_all([first, second])
+        self.db.flush()
+        first_id, second_id, chemical_id = first.id, second.id, self.chemical.id
+        self.bottles[0].laboratory_id = first_id
+        self.bottles[0].status = BottleStatus.BORROWED
+        self.db.add_all([
+            ChemicalBottle(chemical_id=chemical_id, laboratory_id=second_id, bottle_no='EMPTY',
+                           initial_weight=100, current_weight=25, status=BottleStatus.EMPTY),
+            ChemicalBottle(chemical_id=chemical_id, laboratory_id=second_id, bottle_no='DELETED',
+                           initial_weight=100, current_weight=100, is_deleted=True),
+        ])
+        self.db.commit()
+
+        initialize_laboratory_stocks(self.engine)
+        first_key, second_key = (first_id, chemical_id), (second_id, chemical_id)
+        first_stock = self.db.get(LaboratoryStock, first_key)
+        second_stock = self.db.get(LaboratoryStock, second_key)
+        self.assertEqual((first_stock.stock, first_stock.bottle_count), (600, 1))
+        self.assertEqual((second_stock.stock, second_stock.bottle_count), (0, 1))
+        page = chemical_service.list_chemicals(self.db, page=1, size=10, keyword=None, category_id=None,
+                                               low_stock=None, laboratory_id=second_id, inventory_only=True)
+        self.assertEqual([(row.id, row.stock) for row in page.items], [(chemical_id, 0)])
+
+        first_stock.stock = Decimal('550')
+        self.db.commit()
+        initialize_laboratory_stocks(self.engine)
+        self.assertEqual(chemical_service.get_chemical_in_scope(self.db, chemical_id, first_id).stock, 550)
+        self.assertEqual(stock_service.get_stock_check(self.db, chemical_id, laboratory_id=first_id).diff, 50)
+        result = stock_service.recalc_stock(self.db, chemical_id, laboratory_id=first_id)
+        self.assertEqual((result.old_stock, result.new_stock, result.diff), (550, 600, 50))
+
+        self.db.delete(self.db.get(LaboratoryStock, second_key))
+        self.db.get(LaboratoryStock, first_key).bottle_count = 7
+        self.chemical.stock = Decimal('1100')
+        self.db.commit()
+        result = stock_service.recalc_all_stocks(self.db)
+        self.assertEqual((result.changed, result.items[0].new_stock), (1, 1200))
+        self.assertEqual(self.db.get(LaboratoryStock, first_key).bottle_count, 1)
+        self.assertEqual(self.db.get(LaboratoryStock, second_key).bottle_count, 1)
+
+    def test_scoped_inventory_writes_keep_the_bottle_count_and_weight_in_sync(self):
+        laboratory = Laboratory(name='A')
+        self.db.add(laboratory)
+        self.db.commit()
+        lab_id, chemical_id = laboratory.id, self.chemical.id
+        inbound = StockInRequest(chemical_id=chemical_id, bottle_no='A0', gross_weight=100, tare_weight=10)
+        key = (lab_id, chemical_id)
+
+        stock_service.stock_in(self.db, inbound, self.users[0], laboratory_id=lab_id, commit=False)
+        self.db.rollback()
+        self.assertIsNone(self.db.get(LaboratoryStock, key))
+
+        received = stock_service.stock_in(self.db, inbound, self.users[0], laboratory_id=lab_id)
+        bottle_id = received.bottle.id
+        self.assertEqual((received.record.before_stock, received.record.after_stock), (0, 100))
+        stock_service.update_bottle(self.db, chemical_id, bottle_id, BottleUpdate(current_weight=90), laboratory_id=lab_id)
+        self.assertEqual(self.db.get(LaboratoryStock, key).stock, 90)
+
+        removed = stock_service.stock_out(self.db, StockOutRequest(bottle_no='A0', weight_before=90, weight_after=10),
+                                          self.users[0], laboratory_id=lab_id)
+        self.assertEqual((removed.record.before_stock, removed.record.after_stock), (90, 0))
+        summary = self.db.get(LaboratoryStock, key)
+        self.assertEqual((summary.stock, summary.bottle_count), (0, 1))
+        stock_service.delete_bottle(self.db, chemical_id, bottle_id, laboratory_id=lab_id)
+        self.assertEqual((summary.stock, summary.bottle_count, self.chemical.stock), (0, 0, 1200))
+        page = chemical_service.list_chemicals(self.db, page=1, size=10, keyword=None, category_id=None,
+                                               low_stock=None, laboratory_id=lab_id, inventory_only=True)
+        self.assertEqual(page.total, 0)
 
     def test_borrow_is_durable_releases_other_bottles_and_preserves_inventory(self):
         first = self.borrow()

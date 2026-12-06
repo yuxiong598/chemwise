@@ -14,10 +14,76 @@ function importsFrom(code) {
   return code.replace(/import\s+(\w+)\s+from\s*'([^']+)'/g,
     (_, binding, path) => `const ${binding} = deps[${JSON.stringify(path)}]`)
     .replace(/import\s*\{([^}]+)\}\s*from\s*'([^']+)'/g,
-    (_, bindings, path) => `const {${bindings}} = deps[${JSON.stringify(path)}]`)
+    (_, bindings, path) => `const {${bindings.replaceAll(' as ', ': ')}} = deps[${JSON.stringify(path)}]`)
 }
 const evaluate = new Function('deps', importsFrom(script).replace('export default', 'return'))
 const tick = async () => { await Promise.resolve(); await Vue.nextTick(); await Promise.resolve() }
+
+function inboundPage(query = {}, saved = null, getChemical = async id => ({ id, chinese_name: '试剂' })) {
+  const inbound = parse(readFileSync(new URL('../src/views/inbound/index.vue', import.meta.url), 'utf8')).descriptor
+  const code = importsFrom(compileScript(inbound, { id: 'inbound-test' }).content).replace('export default', 'return')
+  const mounts = [], calls = [], stockCalls = []
+  const component = new Function('deps', code)({
+    vue: { ...Vue, onMounted: fn => mounts.push(fn), onUnmounted() {} },
+    'vue-router': { useRoute: () => ({ query }), useRouter: () => ({}) },
+    'element-plus': { ElMessage: { warning() {}, success() {} } },
+    '@/components/StockIdentityGate.vue': {}, '@/components/LabelRecognition.vue': {},
+    '@/components/BalanceReader.vue': {}, '@/components/BottleQrCapture.vue': {},
+    '@/utils/labelCapture': { newRequestId: () => 'request-1' },
+    '@/utils/stockDraft': { useStockDraft: options => {
+      if (saved) options.restore(saved)
+      return { cancel: options.reset, canceling: Vue.ref(false) }
+    } },
+    '@/api/chemical': {
+      getChemical: id => { calls.push(id); return getChemical(id) },
+      getChemicals: () => { calls.push('catalog'); return { items: [], total: 0 } }
+    },
+    '@/api/stock': { stockIn: async body => {
+      stockCalls.push(body)
+      return { record: { chemical_id: 7 }, chemical_stock: 125 }
+    } },
+    '@/utils/format': { formatWeight: value => value }
+  })
+  return { state: component.setup({}, { expose() {} }), calls, stockCalls,
+    mount: async () => { for (const fn of mounts) await fn() } }
+}
+
+test('inbound uses a draft or loads only a preset chemical by ID', async () => {
+  const blank = inboundPage()
+  await blank.mount()
+  assert.deepEqual(blank.calls, [])
+  assert.equal(blank.state.selectedChemical.value, null)
+
+  const preset = inboundPage({ chemical_id: '7' })
+  await preset.mount()
+  assert.deepEqual(preset.calls, [7])
+  assert.equal(preset.state.selectedChemical.value.id, 7)
+
+  const draft = { id: 'draft', new_chemical: { chinese_name: '新试剂' }, stock: 0 }
+  const restored = inboundPage({ chemical_id: '7' }, {
+    form: { chemical_id: 'draft', gross_weight: 125, bottle_no: 'B01' }, currentStep: 3, chemical: draft
+  })
+  await restored.mount()
+  assert.deepEqual(restored.calls, [])
+  assert.equal(restored.state.currentStep.value, 3)
+  await restored.state.submitInbound()
+  assert.deepEqual(restored.stockCalls[0].new_chemical, draft.new_chemical)
+  restored.state.continueSame()
+  assert.equal(restored.state.currentStep.value, 1)
+  assert.equal(restored.state.selectedChemical.value.id, 7)
+})
+
+test('a pending preset lookup cannot overwrite a confirmed recognition result', async () => {
+  let resolvePreset
+  const page = inboundPage({ chemical_id: '7' }, null, () => new Promise(resolve => { resolvePreset = resolve }))
+  const pending = page.mount()
+  page.state.acceptRecognized({ id: 8, chinese_name: '另一试剂' })
+  resolvePreset({ id: 7, chinese_name: '试剂' })
+  await pending
+  assert.deepEqual(page.calls, [7])
+  assert.equal(page.state.form.chemical_id, 8)
+  assert.equal(page.state.selectedChemical.value.id, 8)
+})
 
 function recognition(saved = null) {
   const storage = new Map(saved ? [['test_recognition', JSON.stringify(saved)]] : [])

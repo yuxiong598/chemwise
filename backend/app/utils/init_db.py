@@ -10,6 +10,7 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.crud import user as user_crud
 from app.models import User, UserRole  # noqa: F401  导入模型，确保 create_all 能发现表
+from app.services.laboratory_stock_service import initialize_laboratory_stocks
 
 
 def migrate_laboratory_account_status(bind=engine) -> None:
@@ -30,6 +31,7 @@ def create_tables() -> None:
     migrate_stock_laboratories()
     migrate_stock_operation_requests()
     migrate_laboratory_account_status()
+    initialize_laboratory_stocks(engine)
 
 
 def create_init_admin() -> None:

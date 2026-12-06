@@ -4,6 +4,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
+from itertools import batched
 import re
 
 from fastapi import HTTPException, status
@@ -18,13 +19,16 @@ from app.crud import chemical as chemical_crud
 from app.crud import chemical_bottle as bottle_crud
 from app.crud import stock_record as record_crud
 from app.models.chemical import Chemical
-from app.models.chemical_bottle import BottleStatus, ChemicalBottle
+from app.models.chemical_bottle import STOCKED_BOTTLE_STATUSES, BottleStatus, ChemicalBottle
+from app.models.laboratory import Laboratory
+from app.models.laboratory_stock import LaboratoryStock
 from app.models.stock_record import StockRecordType
 from app.models.user import User
 from app.services import chemical_service
 from app.services.label_provider import valid_cas
 from app.services.hazard_catalog import add_catalog_categories
 from app.services.laboratory_service import get_laboratory
+from app.services.laboratory_stock_service import change_stock, lock_laboratory_stock, rebuild_stock_totals, stocked_weight
 from app.schemas.bottle import BottleOut, BottleUpdate
 from app.schemas.stock import (
     StockCheckOut,
@@ -88,6 +92,7 @@ def _lock_manageable_bottle(db: Session, chemical_id: int, bottle_id: int, labor
 def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpdate, *, laboratory_id: int | None = None) -> BottleOut:
     try:
         chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id, laboratory_id)
+        old_weight = stocked_weight(bottle)
         changes = body.model_dump(exclude_unset=True)
         for field, value in changes.items():
             if field == "remark":
@@ -100,8 +105,10 @@ def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpd
                 raise _bad_request("当前毛重不能小于皮重")
             if bottle.status == BottleStatus.IN_STOCK and bottle.current_weight == bottle.tare_weight:
                 raise _bad_request("在库瓶的当前毛重必须大于皮重")
-        db.flush()
-        chemical.stock = _bottle_stock_sum(db, chemical_id, for_update=True)
+        delta = stocked_weight(bottle) - old_weight
+        if delta:
+            summary = lock_laboratory_stock(db, chemical_id, bottle.laboratory_id)
+            change_stock(chemical, summary, delta)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -115,9 +122,9 @@ def update_bottle(db: Session, chemical_id: int, bottle_id: int, body: BottleUpd
 def delete_bottle(db: Session, chemical_id: int, bottle_id: int, *, laboratory_id: int | None = None) -> None:
     try:
         chemical, bottle = _lock_manageable_bottle(db, chemical_id, bottle_id, laboratory_id)
+        summary = lock_laboratory_stock(db, chemical_id, bottle.laboratory_id)
+        change_stock(chemical, summary, -stocked_weight(bottle), bottle_delta=-1)
         bottle.is_deleted = True
-        db.flush()
-        chemical.stock = _bottle_stock_sum(db, chemical_id, for_update=True)
         db.commit()
     except Exception:
         db.rollback()
@@ -194,7 +201,8 @@ def stock_in(
             raise _bad_request("毛重必须大于皮重")
 
         add_catalog_categories(db, chemical)
-        before_stock = stock_for_write(db, chemical, laboratory_id)
+        summary = lock_laboratory_stock(db, chemical.id, laboratory_id, create=True)
+        before_stock = summary.stock if summary is not None else chemical.stock
         bottle = ChemicalBottle(
             bottle_no=body.bottle_no,
             chemical_id=chemical.id,
@@ -228,7 +236,7 @@ def stock_in(
                 "purpose": body.purpose,
             },
         )
-        chemical.stock += quantity
+        change_stock(chemical, summary, quantity, bottle_delta=1)
 
         # 有逐笔凭据时，由调用方一起提交凭据、流水、瓶和库存。
         if commit:
@@ -323,7 +331,8 @@ def stock_out(
         will_be_empty = (body.weight_after - bottle.tare_weight) <= EMPTY_NET_THRESHOLD
         residual = body.weight_after if will_be_empty else Decimal("0")
 
-        before_stock = stock_for_write(db, chemical, laboratory_id)
+        summary = lock_laboratory_stock(db, chemical.id, bottle.laboratory_id)
+        before_stock = summary.stock if laboratory_id is not None and summary is not None else chemical.stock
         after_stock = before_stock - quantity - loss - residual
         if after_stock < 0:
             raise _bad_request("库存对账异常：用量/损耗大于当前库存，请先按瓶重算库存")
@@ -351,7 +360,7 @@ def stock_out(
         bottle.current_weight = body.weight_after
         if will_be_empty:
             bottle.status = BottleStatus.EMPTY
-        chemical.stock += after_stock - before_stock
+        change_stock(chemical, summary, after_stock - before_stock)
 
         if commit:
             db.commit()
@@ -384,27 +393,17 @@ def stock_out(
 
 # ==================== 库存对账 / 重算 ====================
 
-def _bottle_stock_sum(db: Session, chemical_id: int, *, for_update: bool = False, laboratory_id: int | None = None) -> Decimal:
+def _bottle_stock_sum(db: Session, chemical_id: int, *, laboratory_id: int | None = None) -> Decimal:
     """在库及领用中瓶的账面毛重汇总，领用中用量尚待归还结算。"""
     conditions = (
         ChemicalBottle.chemical_id == chemical_id,
         ChemicalBottle.is_deleted.is_(False),
-        ChemicalBottle.status.in_([BottleStatus.IN_STOCK, BottleStatus.BORROWED]),
+        ChemicalBottle.status.in_(STOCKED_BOTTLE_STATUSES),
     )
     if laboratory_id is not None:
         conditions += (ChemicalBottle.laboratory_id == laboratory_id,)
-    if for_update:
-        # MySQL 的普通 SELECT 可能沿用加锁之前的读快照。
-        weights = db.scalars(select(ChemicalBottle.current_weight).where(*conditions).with_for_update())
-        return sum(weights, Decimal("0"))
     stmt = select(func.coalesce(func.sum(ChemicalBottle.current_weight), 0)).where(*conditions)
     return db.scalar(stmt) or Decimal("0")
-
-
-def stock_for_write(db: Session, chemical: Chemical, laboratory_id: int | None) -> Decimal:
-    return chemical.stock if laboratory_id is None else _bottle_stock_sum(
-        db, chemical.id, for_update=True, laboratory_id=laboratory_id
-    )
 
 
 def get_stock_check(db: Session, chemical_id: int, *, laboratory_id: int | None = None) -> StockCheckOut:
@@ -414,7 +413,8 @@ def get_stock_check(db: Session, chemical_id: int, *, laboratory_id: int | None 
         raise _not_found("化学品不存在")
 
     bottle_sum = _bottle_stock_sum(db, chemical_id, laboratory_id=laboratory_id)
-    cached = chemical.stock if laboratory_id is None else bottle_sum
+    summary = db.get(LaboratoryStock, (laboratory_id, chemical_id)) if laboratory_id is not None else None
+    cached = chemical.stock if laboratory_id is None else (summary.stock if summary is not None else Decimal("0"))
     return StockCheckOut(
         chemical_id=chemical.id,
         chinese_name=chemical.chinese_name,
@@ -424,16 +424,25 @@ def get_stock_check(db: Session, chemical_id: int, *, laboratory_id: int | None 
     )
 
 
+def _lock_laboratories_for_recalc(db: Session) -> None:
+    # 与正常库存写入一致，先锁实验室，再锁品种；补建汇总时也会检查实验室外键。
+    db.scalars(select(Laboratory.id).order_by(Laboratory.id).with_for_update()).all()
+
+
 def recalc_stock(db: Session, chemical_id: int, *, laboratory_id: int | None = None) -> StockRecalcOut:
     """按在库瓶重算单个品种的带瓶库存，仅管理员"""
     try:
+        _lock_laboratories_for_recalc(db)
         chemical = chemical_crud.get_chemical_for_update(db, chemical_id)
         if chemical is None:
             raise _not_found("化学品不存在")
 
-        old_stock = stock_for_write(db, chemical, laboratory_id)
-        new_stock = _bottle_stock_sum(db, chemical_id, for_update=True)
-        chemical.stock = new_stock
+        old_stock = chemical.stock
+        if laboratory_id is not None:
+            summary = db.get(LaboratoryStock, (laboratory_id, chemical_id), with_for_update=True, populate_existing=True)
+            old_stock = summary.stock if summary is not None else Decimal("0")
+        laboratory_weights = rebuild_stock_totals(db, [chemical])
+        new_stock = chemical.stock if laboratory_id is None else laboratory_weights.get((laboratory_id, chemical_id), Decimal("0"))
         db.commit()
     except HTTPException:
         db.rollback()
@@ -442,8 +451,6 @@ def recalc_stock(db: Session, chemical_id: int, *, laboratory_id: int | None = N
         db.rollback()
         raise
 
-    if laboratory_id is not None:
-        new_stock = old_stock
     return StockRecalcOut(
         chemical_id=chemical.id,
         chinese_name=chemical.chinese_name,
@@ -458,6 +465,7 @@ def recalc_all_stocks(db: Session) -> StockRecalcAllOut:
     items: list[StockRecalcOut] = []
     changed = 0
     try:
+        _lock_laboratories_for_recalc(db)
         chemicals = list(
             db.scalars(
                 select(Chemical)
@@ -467,21 +475,23 @@ def recalc_all_stocks(db: Session) -> StockRecalcAllOut:
                 .execution_options(populate_existing=True)
             )
         )
-        for chemical in chemicals:
-            old_stock = chemical.stock
-            new_stock = _bottle_stock_sum(db, chemical.id, for_update=True)
-            chemical.stock = new_stock
-            if new_stock != old_stock:
-                changed += 1
-            items.append(
-                StockRecalcOut(
-                    chemical_id=chemical.id,
-                    chinese_name=chemical.chinese_name,
-                    old_stock=float(old_stock),
-                    new_stock=float(new_stock),
-                    diff=float(new_stock - old_stock),
+        for batch in batched(chemicals, 500):
+            old_stocks = {chemical.id: chemical.stock for chemical in batch}
+            rebuild_stock_totals(db, batch)
+            for chemical in batch:
+                old_stock = old_stocks[chemical.id]
+                diff = chemical.stock - old_stock
+                if diff:
+                    changed += 1
+                items.append(
+                    StockRecalcOut(
+                        chemical_id=chemical.id,
+                        chinese_name=chemical.chinese_name,
+                        old_stock=float(old_stock),
+                        new_stock=float(chemical.stock),
+                        diff=float(diff),
+                    )
                 )
-            )
         db.commit()
     except Exception:
         db.rollback()

@@ -27,6 +27,9 @@ class BottleStatus(str, enum.Enum):
     SCRAPPED = "scrapped"    # 已报废
 
 
+STOCKED_BOTTLE_STATUSES = (BottleStatus.IN_STOCK, BottleStatus.BORROWED)
+
+
 class ChemicalBottle(Base):
     __tablename__ = "chemical_bottle"
 
