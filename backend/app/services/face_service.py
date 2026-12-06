@@ -14,7 +14,7 @@ from app.models.user import User, UserRole, UserStatus
 from app.models.user_face import UserFace
 from app.schemas.auth import LoginResponse, SessionResponse
 from app.schemas.user import UserOut
-from app.services.face_engine import face_engine, similarity
+from app.services.face_engine import batch_similarity, face_engine, similarity
 
 enrollment_lock = threading.Lock()
 
@@ -69,7 +69,7 @@ def confirm_identity(db, user, encoded) -> str:
     if not user.face_registered or not samples:
         raise HTTPException(409, '当前账号尚未录入人脸，请联系管理员在用户管理中录入')
     feature = face_engine.feature(encoded)
-    if max(similarity(feature, row.embedding) for row in samples) < settings.FACE_COSINE_THRESHOLD:
+    if max(batch_similarity(feature, [row.embedding for row in samples])) < settings.FACE_COSINE_THRESHOLD:
         raise HTTPException(403, '人脸与当前登录账号不一致，请本人重试或切换账号')
     return samples[0].version
 
@@ -94,9 +94,10 @@ def identify_user(db, encoded, *, laboratory_id=None) -> tuple[User, str]:
             LaboratoryMember.role == UserRole.STUDENT.value, User.role == UserRole.STUDENT,
         )
         retry = '请重拍，或联系管理员核对本实验室的学生档案与人脸'
+    candidates = db.execute(query).all()
+    candidate_scores = batch_similarity(feature, [sample.embedding for sample, _ in candidates])
     scores, matches = {}, {}
-    for sample, user in db.execute(query):
-        score = similarity(feature, sample.embedding)
+    for (sample, user), score in zip(candidates, candidate_scores, strict=True):
         if score > scores.get(user.id, -2):
             scores[user.id] = score
             matches[user.id] = (user, sample.version)

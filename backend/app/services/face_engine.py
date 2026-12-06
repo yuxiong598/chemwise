@@ -41,6 +41,17 @@ def similarity(first, second):
     return sum(a * b for a, b in zip(first, second, strict=True))
 
 
+def batch_similarity(feature: list[float], embeddings: list[list[float]]) -> list[float]:
+    """Compare one normalized feature against a batch of normalized templates."""
+    if not embeddings:
+        return []
+
+    import numpy as np
+
+    templates = np.asarray(embeddings, dtype=np.float64)
+    return (templates @ feature).tolist()
+
+
 class FaceEngine:
     def __init__(self):
         self.lock = threading.Lock()
